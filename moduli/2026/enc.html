@@ -399,7 +399,8 @@ function compute(){
 
   /* --- RS: prospetto degli oneri --- */
   if(A.RS){ put('RS','RS031001',sum('RS',['RS027001','RS028001','RS029001','RS030001']));
-    put('RS','RS043001',sum('RS',['RS032001','RS033001','RS034001','RS035001','RS036001','RS037001','RS038001','RS040001','RS041001','RS042001'])); }
+    put('RS','RS043001',sum('RS',['RS032001','RS033001','RS034001','RS035001','RS036001','RS037001','RS040001','RS041001','RS042001'])+Math.min(N('RS','RS038001'),1500));
+    if(N('RS','RS038001')>1500) out.warn.push({q:'RS',c:'RS038001',msg:'RS38: le erogazioni liberali alle società e associazioni sportive dilettantistiche sono detraibili al 19% per un importo non superiore a 1.500 euro (art. 15, c. 1, lett. i-ter, TUIR richiamato dall’art. 147).'}); }
   /* --- RN: reddito complessivo e IRES --- */
   const actRN=['RA','RB','RC','RD','RE','RF','RG','RH','RL','RT','RN'].some(q=>A[q]);
   if(actRN){ const q='RN'; const trust=+digits(B.B17)||0; const tr=trust<2;

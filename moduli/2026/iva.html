@@ -376,7 +376,7 @@ function compute(){
         if(!occ&&!sol&&!opz){ const VA=N('VE','VE050001',m);
           const num=VA-N(q,'VF034008',m)+N(q,'VF034001',m)+N(q,'VF034005',m)+N(q,'VF034006',m)+N(q,'VF034007',m)-(N('VE','VE033001',m)-N(q,'VF034004',m));
           const den=VA-N(q,'VF034008',m)+N(q,'VF034005',m)+N(q,'VF034006',m)-N(q,'VF034002',m)-N(q,'VF034003',m);
-          let p=den>0?Math.round(num/den*100):0; p=Math.max(0,Math.min(100,p)); put(q,'VF034009',p,m); }
+          let p=0; if(den>0){ const x=num/den*100, fl=Math.floor(x); p=(x-fl>0.5+1e-9)?fl+1:fl; } /* art. 19-bis: arrotondamento all'unità superiore solo se la parte decimale supera mezza unità */ p=Math.max(0,Math.min(100,p)); put(q,'VF034009',p,m); }
         const pr=occ||sol||opz?0:N(q,'VF034009',m);
         let ded; if(filled(q,'VF031002',m)) ded=N(q,'VF031002',m); else if(sol||opz) ded=0;
         else ded=Math.round((N(q,'VF027002',m)+N(q,'VF035001',m)-N(q,'VF036001',m))*pr/100)-N(q,'VF035001',m)+N(q,'VF036001',m);

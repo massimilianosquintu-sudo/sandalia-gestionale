@@ -959,6 +959,7 @@ const ENGINE = (function () {
       });
     }
     const altri = FA.filter(f => f.rel === 'G' || f.rel === 'A');
+    if (FA.some(f => f.rel === 'A')) notes.push('Prospetto familiari: il codice "A" non è più previsto dal 2025. La detrazione di 750 € spetta solo per gli ascendenti conviventi (codice G); per gli altri familiari usare il codice P (nessuna detrazione, art. 12, c. 1, lett. d, TUIR).');
     if (altri.length) {
       let q = (80000 - RR) / 80000; q = (q <= 0 || q >= 1) ? 0 : q4(q);
       altri.forEach(f => detAltri += 750 * f.mesi / 12 * f.perc / 100 * q);
@@ -1074,6 +1075,7 @@ const ENGINE = (function () {
         if (c === 45 && RR > 36000) v = 0;
         if (c === 29) v = pos(v - 129.11);
         if (c === 24 || c === 28) v = Math.min(v, RN1_1 * 0.30);
+        if (c === 28 && v > RN1_1 * 0.02) notes.push('Codice 28: le erogazioni alle fondazioni del settore musicale sono detraibili entro il 2% del reddito complessivo; il limite del 30% vale solo per i casi previsti dall\'art. 25, c. 2, D.Lgs. 367/1996 (impegno a versare per almeno tre anni). Verificare.');
         if (c === 27) v = Math.min(v, RN1_1 * 0.02);
         if ([11, 47, 56].includes(c)) v = Math.min(v, n('RA023011') + n('RA023012'));
         if (c === 62 && v < 30) v = 0;
@@ -1211,15 +1213,16 @@ const ENGINE = (function () {
       if (R0 <= 15000) detC = Math.max(1955 * ggLD / 365, rc.determinato ? 1380 : 690);
       else if (R0 <= 28000) detC = (1910 + 1190 * q4((28000 - R0) / 13000)) * ggLD / 365 + (R0 > 25000 ? 65 : 0);
       else if (R0 <= 50000) detC = 1910 * q4((50000 - R0) / 22000) * ggLD / 365 + (R0 <= 35000 ? 65 : 0);
-      const rid75 = LimCuneo <= 15000 ? 75 * ggLD / 365 : 0;
-      const capienza = lordaC - pos(detC - rid75) > 0;
-      if (capienza) {
-        if (LimCuneo <= 15000) TI = 1200 * ggLD / 365;
-        else {
-          const detCap = RN6_1 + RN6_2 + RN6_4 + rnd(RN7_1) + toNum(S.detrCapienzaExtra || 0);
-          const capD = pos(detCap - RN5);
-          if (capD > 0) TI = Math.min(capD, 1200) * ggLD / 365;
-        }
+      if (LimCuneo <= 15000) {
+        // DL 3/2020 art. 1, c. 1: imposta lorda sui soli redditi di lavoro > detrazione art. 13, c. 1 diminuita di 75 euro rapportati al periodo
+        const rid75 = 75 * ggLD / 365;
+        if (lordaC - pos(detC - rid75) > 0) TI = 1200 * ggLD / 365;
+      } else {
+        // reddito complessivo 15.000-28.000: spetta se la somma delle detrazioni (artt. 12, 13 c. 1 e oneri rateizzati/mutui ante 2022)
+        // supera l'imposta lorda ordinaria; importo pari alla differenza, entro 1.200 euro rapportati al periodo di lavoro (nessuna verifica di capienza)
+        const detCap = RN6_1 + RN6_2 + RN6_4 + rnd(RN7_1) + toNum(S.detrCapienzaExtra || 0);
+        const capD = pos(detCap - RN5);
+        if (capD > 0) TI = Math.min(capD, 1200 * ggLD / 365);
       }
     }
     const tiErog = n('RC014002');

@@ -426,7 +426,7 @@ function compute(){
     if(N(q,'RN008A05')&&!filled(q,'RN0230A2')) put(q,'RN0230A2',Math.min(pos(N(q,'RN008A05')-N(q,'RN0220A1')),N(q,'RN023003')));
     if(N(q,'RN020001')>N(q,'RN019001')) out.warn.push({q,c:'RN020001',msg:'RN20: l’eccedenza compensata in F24 non può superare quella risultante dalla precedente dichiarazione (RN19).'});
     if(N(q,'RN023002')>N(q,'RN023003')) out.warn.push({q,c:'RN023002',msg:'RN23 col. 2: le eccedenze utilizzate non possono superare l’imposta a debito.'});
-    if(lib && r1+lib>0 && lib>Math.min(70000,Math.round((r1+lib)*0.10))+ N(q,'RN001001')) out.warn.push({q,c:'RN001002',msg:'RN1 col. 2: le liberalità superano il limite previsto (10% del reddito, max 70.000 euro, oltre la quota di col. 1).'});
+    if(lib && r1+lib>0 && lib>Math.round((r1+lib)*0.10)+ N(q,'RN001001')) out.warn.push({q,c:'RN001002',msg:'RN1 col. 2: le liberalità agli ETS sono deducibili nel limite del 10% del reddito complessivo dichiarato (art. 83, c. 2, D.Lgs. 117/2017); l’eccedenza si riporta nei quattro periodi successivi. Il vecchio tetto di 70.000 euro (art. 14 D.L. 35/2005) è abrogato.'});
     /* acconti IRES 2026 */
     /* metodo storico: 100% di RN17; con IRES premiale l'imposta si ridetermina all'aliquota ordinaria (art. 1, c. 443, L. 207/2024) */
     const r17n=N(q,'RN017001'); let base=pos(r17n), baseRid=null;
