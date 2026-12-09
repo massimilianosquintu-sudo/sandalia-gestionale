@@ -704,6 +704,7 @@ const ENGINE = (function () {
       set('RC005006', 1, sum - n('RC005001') - n('RC005002') - n('RC005003') - n('RC005004'));
       let ass = 0; mods('RC').forEach((_, mi) => { ass += n('RC007002', mi + 1) + n('RC008002', mi + 1); });
       set('RC009002', 1, ass);
+      if (ass > 0 && rc.rows.some(r => [2, 3, 4].includes(r.t) && !r.imp)) notes.push('Quadro RC: il rigo RC1 ha la tipologia di lavoro dipendente ma nessun reddito, mentre ' + rnd(ass) + ' € sono nei righi RC7/RC8 (redditi assimilati per i quali NON spettano le detrazioni). Se il reddito è da lavoro dipendente della CU (punto 1), va indicato in RC1 colonna 3: solo così spettano la detrazione art. 13 e il cuneo fiscale.');
     }
     const RC5_6 = n('RC005006'), RC9_2 = n('RC009002');
 
@@ -1024,7 +1025,7 @@ const ENGINE = (function () {
     }
     const RRc46 = pos(RN1_1 - RN2 + n('RC014003') + n('RC014004'));
     let RN7_5 = 0, somma4 = 0;
-    if (rc14tip === 1 && rc14gg > 0) {
+    if (rc14tip === 1 && rc14gg > 0 && rc14red > 0) {
       if (RRc46 > 20000 && RRc46 <= 32000) RN7_5 = 1000 * rc14gg / 365;
       else if (RRc46 > 32000 && RRc46 <= 40000) RN7_5 = 1000 * (40000 - RRc46) / 8000 * rc14gg / 365;
       if (RRc46 <= 20000) {
