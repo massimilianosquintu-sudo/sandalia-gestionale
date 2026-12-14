@@ -1000,6 +1000,23 @@ recalc();rvInit();
 $('#btn-print').addEventListener('click',doPrint);
 $('#btn-print2').addEventListener('click',()=>{renderSheets();setTimeout(()=>window.print(),80)});
 function applyState(st){state=st;bindStatic();Object.keys(SECS).forEach(renderRows);recalc();dirty=false}
+/* dal portale: contribuente dall'anagrafica dello Studio (cliente attivo). Un modello di un altro contribuente si sostituisce con uno nuovo. */
+window.portaleSeleziona=async function(c){
+  if(!c)return false;const U=v=>String(v||'').trim().toUpperCase();
+  const cf=U(c.cf||c.piva).replace(/\s/g,'');if(!cf)return false;
+  const pf=c.tipo==='PF';
+  const d=pf?{cognome:U(c.cognome||c.denominazione),nome:U(c.nome),dataNascita:c.nascitaData||'',sesso:U(c.sesso),comuneNascita:U(c.nascitaComune),provNascita:U(c.nascitaProv),comune:U(c.resComune||c.sedeComune),prov:U(c.resProv||c.sedeProv),indirizzo:U(c.resIndirizzo||c.sedeIndirizzo)}
+    :{cognome:U(c.denominazione),nome:'',dataNascita:'',sesso:'',comuneNascita:'',provNascita:'',comune:U(c.sedeComune),prov:U(c.sedeProv),indirizzo:U(c.sedeIndirizzo)};
+  const cur=U(state.contrib.cf);
+  if(cur&&cur!==cf){
+    if(dirty&&!await askConfirm(`Il modello aperto è di un altro contribuente (${denomOf(state)||cur}). Aprire un nuovo F24 per ${d.cognome||cf}? Le modifiche non salvate andranno perse.`))return true;
+    applyState(studioDefaults());
+  }
+  state.contrib.cf=cf;for(const[k,v]of Object.entries(d))if(v||cur!==cf)state.contrib[k]=v;
+  bindStatic();recalc();save();
+  toast(`Contribuente ${d.cognome||cf}: dati dall'anagrafica dello Studio`);
+  return true;
+};
 function studioDefaults(){const f=freshState();f.meta.intermediario=state.meta.intermediario;['banca','agenzia','provBanca'].forEach(k=>f.contrib[k]=state.contrib[k]);return f}
 $('#btn-reset').addEventListener('click',async()=>{if(!await askConfirm('Cancellare tutti i dati del modello F24? Intermediario e banca delegata vengono mantenuti.'))return;applyState(studioDefaults());showTab('form');toast('Modello azzerato')});
 $('#btn-new').addEventListener('click',async()=>{if(dirty&&!await askConfirm('Le modifiche non salvate andranno perse. Iniziare un nuovo F24?'))return;applyState(studioDefaults());showTab('form');toast('Nuovo modello F24')});

@@ -1212,7 +1212,7 @@ function setAttivo(id) {
   ATTIVO = id || null; try { if (ATTIVO) localStorage.setItem('portale-attivo', ATTIVO); else localStorage.removeItem('portale-attivo'); } catch (e) {}
   for (const k in applicato) delete applicato[k];
   renderAttivo();
-  if (cur === 'ord' || cur === 'semp' || cur === 'forf' || cur === 'xbrl') applicaAttivo(cur);
+  if (cur === 'ord' || cur === 'semp' || cur === 'forf' || cur === 'xbrl' || cur === 'f24') applicaAttivo(cur);
 }
 function renderAttivo() {
   const c = CLIENTI.find(x => x.id === ATTIVO), b = $('#attivo');
@@ -1222,12 +1222,27 @@ function renderAttivo() {
 $('#attivo').addEventListener('click', () => { if (ATTIVO) apriScheda(ATTIVO); });
 async function applicaAttivo(id) {
   if (id === 'prev') { const w = frames.prev && frames.prev.el.contentWindow; if (w && w.prevCliente && ATTIVO && applicato.prev !== ATTIVO) { applicato.prev = ATTIVO; try { w.prevCliente(ATTIVO); } catch (e) {} } return; }
-  if (!(id === 'ord' || id === 'semp' || id === 'forf' || id === 'xbrl') || !ATTIVO || applicato[id] === ATTIVO) return;
-  const c = CLIENTI.find(x => x.id === ATTIVO); if (!c) return;
+  if (!(id === 'ord' || id === 'semp' || id === 'forf' || id === 'xbrl' || id === 'f24') || !ATTIVO || applicato[id] === ATTIVO) return;
+  let c = CLIENTI.find(x => x.id === ATTIVO); if (!c) return;
   applicato[id] = ATTIVO;
-  const w = frames[id] && frames[id].el.contentWindow; if (!w || !w.portaleSeleziona) return;
-  const rif = { cf: c.cf, piva: c.piva, ordId: c.ordId, sempId: c.sempId, forfId: c.forfId };
-  for (let i = 0; i < 25; i++) { try { if (w.portaleSeleziona(rif)) return; } catch (e) {} await new Promise(r => setTimeout(r, 300)); }
+  const w = frames[id] && frames[id].el.contentWindow; if (!w) return;
+  /* Modello F24: contribuente dall'anagrafica del cliente attivo */
+  if (id === 'f24') { for (let i = 0; i < 25; i++) { try { if (w.portaleSeleziona) { await w.portaleSeleziona(JSON.parse(JSON.stringify(c))); return; } } catch (e) { console.warn('F24 dal cliente attivo', e); return; } await new Promise(r => setTimeout(r, 300)); } return; }
+  if (!w.portaleSeleziona) return;
+  const rif = () => ({ cf: c.cf, piva: c.piva, ordId: c.ordId, sempId: c.sempId, forfId: c.forfId });
+  const scegli = async n => { for (let i = 0; i < n; i++) { try { if (w.portaleSeleziona(rif())) return true; } catch (e) {} await new Promise(r => setTimeout(r, 300)); } return false; };
+  if (await scegli(25)) return;
+  /* contabilità del regime del cliente: l'azienda si crea dai dati dell'anagrafica */
+  const lk = { ord: 'ordId', semp: 'sempId', forf: 'forfId' }[id];
+  if (lk && regimeDi(c) === id && !c[lk]) {
+    try {
+      const doc = id === 'forf' ? { id: uid(), ...versoForf(c) } : { id: uid(), ...versoOrd(c, null, id === 'semp') };
+      await scriviModulo(id, doc);
+      c = { ...c, [lk]: doc.id }; await cliPut(c);
+      if (!DBNS) try { w.portaleAggiorna && w.portaleAggiorna(); } catch (e) {}
+      if (await scegli(25)) { toast(`${nomeCli(c)} creato in ${modDi(id).name} con i dati dell’anagrafica.${id === 'forf' ? ' Completa gruppo, coefficiente e aliquota nella scheda Cliente.' : ' Completa conti, banche e codici IVA nella scheda Azienda.'}`); return; }
+    } catch (er) { console.error('Creazione azienda dal cliente attivo', er); }
+  }
   toast(id === 'xbrl' ? `Nessun bilancio di ${nomeCli(c)} in archivio: importa il file XBRL dell'anno scorso o creane uno nuovo.` : `${nomeCli(c)} non è ancora in ${modDi(id).name}: attivalo dalla scheda del cliente.`);
 }
 
