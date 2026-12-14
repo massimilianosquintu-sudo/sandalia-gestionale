@@ -1,0 +1,244 @@
+<!--@app mag-->
+<!--@titolo Inventari e magazzino-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Contabilità</p><h1>Inventari e magazzino</h1>
+        <p class="lead">Articoli, carichi e scarichi, giacenze e valorizzazione delle rimanenze (costo medio ponderato annuale, FIFO, LIFO a scatti annuale) con il confronto con il valore di realizzo, conta fisica e libro degli inventari.</p></div>
+      <div class="row no-print"><div id="cli"></div></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="art">Articoli<span class="c" id="c-art"></span></button><button data-tab="mov">Movimenti</button><button data-tab="inv">Inventario e rimanenze</button><button data-tab="conta">Conta fisica</button><button data-tab="libro">Libro degli inventari</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <section data-pane="art" class="card">
+    <div class="row sp"><div class="tools"><input class="srch" id="a-q" type="search" placeholder="Cerca codice o descrizione"><select id="a-cat" aria-label="Categoria"></select><label class="fld chk"><input type="checkbox" id="a-sotto"> Solo sotto scorta</label></div><div class="row"><button class="btn" id="a-imp">Importa CSV</button><button class="btn" id="a-imp-m">Importa movimenti CSV</button><button class="btn pri" id="a-nuovo">Nuovo articolo</button></div></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Codice</th><th>Descrizione</th><th>Categoria</th><th>U.M.</th><th class="num">Giacenza</th><th class="num">Costo unitario</th><th class="num">Valore</th><th>Metodo</th></tr></thead><tbody id="art"></tbody></table></div>
+    <p class="note">Modello per l’importazione degli articoli: codice; descrizione; unità di misura; categoria. Movimenti: data; codice articolo; tipo (carico, scarico, iniziale, reso cliente, reso fornitore, rettifica+, rettifica-); quantità; costo unitario; documento.</p>
+  </section>
+  <section data-pane="mov" class="card" hidden>
+    <div class="row sp"><div class="tools"><select id="m-art" aria-label="Articolo"></select><label class="small muted">Dal <input type="date" id="m-dal"></label><label class="small muted">al <input type="date" id="m-al"></label></div><div class="row"><button class="btn" id="m-csv">Esporta Excel</button><button class="btn pri" id="m-nuovo">Nuovo movimento</button></div></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Data</th><th>Articolo</th><th>Tipo</th><th class="num">Quantità</th><th class="num">Costo unitario</th><th class="num">Valore</th><th>Documento</th><th class="num">Giacenza</th></tr></thead><tbody id="mov"></tbody></table></div>
+  </section>
+  <section data-pane="inv" class="card" hidden>
+    <div class="row sp"><div class="row"><label class="small muted">Inventario al <input type="date" id="i-data"></label><label class="small muted">Metodo <select id="i-met"></select></label></div><div class="row"><button class="btn" id="i-csv">Esporta Excel</button><button class="btn" id="i-stampa">Stampa</button></div></div>
+    <div class="kpis" id="i-kpi"></div>
+    <div id="inv"></div>
+    <div id="i-scr"></div>
+  </section>
+  <section data-pane="conta" class="card" hidden>
+    <div class="row sp"><div><h2>Conta fisica</h2><p class="sub">Inserisci le quantità contate: le differenze diventano rettifiche di magazzino alla data della conta.</p></div><div class="row"><label class="small muted">Data della conta <input type="date" id="k-data"></label><button class="btn" id="k-stampa">Foglio di conta</button><button class="btn pri" id="k-rett">Genera le rettifiche</button></div></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Codice</th><th>Descrizione</th><th>U.M.</th><th class="num">Giacenza teorica</th><th class="num">Quantità contata</th><th class="num">Differenza</th></tr></thead><tbody id="conta"></tbody></table></div>
+  </section>
+  <section data-pane="libro" class="card" hidden>
+    <h2>Libro degli inventari (art. 2217 c.c.)</h2>
+    <p class="sub">L’inventario indica e valuta le attività e le passività dell’impresa e si chiude con il bilancio e il conto dei profitti e delle perdite. Le rimanenze vengono da questo modulo, i saldi dei conti dalla contabilità.</p>
+    <div class="fg"><label class="fld">Data dell’inventario<input type="date" id="l-data"></label><label class="fld">Contabilità<select id="l-reg"><option value="">Non includere i saldi</option><option value="ord">Ordinaria</option><option value="semp">Semplificata</option></select></label>
+      <label class="fld">Metodo delle rimanenze<select id="l-met"></select></label><label class="fld">Prima pagina<input type="number" id="l-pag" value="1" min="1"></label>
+      <label class="fld chk"><input type="checkbox" id="l-dett" checked> Dettaglio degli articoli</label></div>
+    <div class="row"><button class="btn pri" id="l-pdf">Genera il PDF</button><button class="btn" id="l-word">Word</button><span class="msg" id="l-msg"></span></div>
+  </section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, fmt, eur, num, r2, oggi, itDate, coll, Clienti, nomeCli, selCliente, dialogo, conferma, leggi, scrivi, opz, toast, csv, documento, word } = SL;
+await SL.avvia();
+const C_ART = coll('articoli'), C_MOV = coll('movimenti'), C_CONTE = coll('conte');
+let ART = [], MOV = [], CONTE = [];
+const CATEGORIE = ['Merci', 'Materie prime', 'Materie sussidiarie e di consumo', 'Semilavorati', 'Prodotti in corso di lavorazione', 'Prodotti finiti', 'Imballaggi', 'Altro'];
+const METODI = { cmp: 'Costo medio ponderato annuale', fifo: 'FIFO', lifo: 'LIFO a scatti annuale' };
+const TIPI = { ini: ['Giacenza iniziale', 1, true], acq: ['Carico da acquisto', 1, true], prod: ['Carico da produzione', 1, true], resoC: ['Reso da cliente', 1, false], 'rett+': ['Rettifica in aumento', 1, false], ven: ['Scarico per vendita', -1, false], cons: ['Scarico per consumo o produzione', -1, false], resoF: ['Reso a fornitore', -1, true], 'rett-': ['Rettifica in diminuzione', -1, false] };
+const CLI = selCliente($('#cli'), { etichetta: 'Azienda', filtro: c => c.tipo !== 'PF' || String(c.piva || '').trim(), onChange: () => tutto() });
+const yy = +oggi().slice(0, 4);
+const fine = `${yy - 1}-12-31`;
+$('#i-data').value = fine; $('#l-data').value = fine; $('#k-data').value = oggi();
+['#i-met', '#l-met'].forEach(s => $(s).innerHTML = opz(Object.entries(METODI), 'cmp'));
+$('#a-cat').innerHTML = '<option value="">Tutte le categorie</option>' + opz(CATEGORIE);
+const arts = () => ART.filter(a => a.clienteId === CLI.value).sort((a, b) => String(a.codice).localeCompare(String(b.codice), 'it', { numeric: true }));
+const movDi = (id, al) => MOV.filter(m => m.artId === id && (!al || m.data <= al)).sort((a, b) => a.data.localeCompare(b.data) || TIPI[b.tipo][1] - TIPI[a.tipo][1]);
+const qtaAl = (id, al) => r2(movDi(id, al).reduce((s, m) => s + TIPI[m.tipo][1] * num(m.qta), 0) * 1000) / 1000;
+
+/* ---------------- valorizzazione ---------------- */
+function valuta(a, al, metodo) {
+  metodo = a.metodo || metodo || 'cmp';
+  const M = movDi(a.id, al); if (!M.length) return { q: 0, cu: 0, v: 0 };
+  if (metodo === 'fifo') {
+    const L = [];
+    for (const m of M) { const s = TIPI[m.tipo][1], q = num(m.qta);
+      if (s > 0) { if (TIPI[m.tipo][2]) L.push({ q, c: num(m.costo) }); else L.push({ q, c: L.length ? L[L.length - 1].c : num(m.costo) }); }
+      else { let r = q; while (r > 1e-9 && L.length) { const t = L[0], u = Math.min(t.q, r); t.q -= u; r -= u; if (t.q <= 1e-9) L.shift(); } } }
+    const q = L.reduce((s, x) => s + x.q, 0), v = L.reduce((s, x) => s + x.q * x.c, 0); return { q: r2(q * 1000) / 1000, v: r2(v), cu: q ? v / q : 0 };
+  }
+  /* per esercizio: costo medio dell'anno sugli acquisti, con l'esistenza iniziale (CMP) o a strati annuali (LIFO) */
+  const anni = [...new Set(M.map(m => +m.data.slice(0, 4)))].sort(), Y1 = +al.slice(0, 4);
+  let q0 = 0, v0 = 0, strati = [];
+  for (let Y = anni[0]; Y <= Y1; Y++) {
+    const MY = M.filter(m => +m.data.slice(0, 4) === Y);
+    let qC = 0, vC = 0, qA = 0;
+    for (const m of MY) { const s = TIPI[m.tipo][1], q = num(m.qta);
+      if (m.tipo === 'ini') { if (Y === anni[0]) { q0 += q; v0 += q * num(m.costo); strati.push({ y: +(m.strato || Y - 1), q, c: num(m.costo) }); } else qA += q; }
+      else if (TIPI[m.tipo][2]) { qC += s * q; vC += s * q * num(m.costo); }
+      else qA += s * q; }
+    const cmp = (q0 + qC) > 1e-9 ? (v0 + vC) / (q0 + qC) : (q0 ? v0 / q0 : 0);
+    const qF = Math.max(0, q0 + qC + qA);
+    if (metodo === 'lifo') {
+      const cAnno = qC > 1e-9 ? vC / qC : cmp;
+      if (qF > q0) strati.push({ y: Y, q: qF - q0, c: cAnno });
+      else { let r = q0 - qF; for (let i = strati.length - 1; i >= 0 && r > 1e-9; i--) { const u = Math.min(strati[i].q, r); strati[i].q -= u; r -= u; } strati = strati.filter(s => s.q > 1e-9); }
+      q0 = qF; v0 = strati.reduce((s, x) => s + x.q * x.c, 0);
+    } else { q0 = qF; v0 = qF * cmp; }
+  }
+  return { q: r2(q0 * 1000) / 1000, v: r2(v0), cu: q0 ? v0 / q0 : 0, strati: metodo === 'lifo' ? strati : null };
+}
+function inventario(al, metodo) {
+  return arts().map(a => { const x = valuta(a, al, metodo); const vm = num(a.valoreMercato), cb = vm && vm < x.cu ? vm : x.cu; return { a, ...x, vm, vb: r2(x.q * cb), sval: vm && vm < x.cu ? r2(x.q * (x.cu - vm)) : 0 }; }).filter(r => r.q > 1e-9 || r.v);
+}
+
+/* ---------------- articoli ---------------- */
+function disegnaArt() {
+  const q = $('#a-q').value.trim().toLowerCase(), cat = $('#a-cat').value, sotto = $('#a-sotto').checked, t = oggi();
+  const L = arts().filter(a => (!q || (a.codice + ' ' + a.descr).toLowerCase().includes(q)) && (!cat || a.categoria === cat));
+  const R = L.map(a => ({ a, x: valuta(a, t, 'cmp') })).filter(r => !sotto || (num(r.a.scortaMin) && r.x.q < num(r.a.scortaMin)));
+  $('#c-art').textContent = arts().length || '';
+  $('#art').innerHTML = !CLI.value ? '<tr><td colspan="8"><div class="empty">Scegli l’azienda.</div></td></tr>' : R.length ? R.map(({ a, x }) => `<tr class="click" data-a="${esc(a.id)}"><td class="mono"><b>${esc(a.codice)}</b></td><td>${esc(a.descr)}${num(a.scortaMin) && x.q < num(a.scortaMin) ? ' <span class="pill warn">sotto scorta</span>' : ''}</td><td class="small">${esc(a.categoria || '')}</td><td>${esc(a.um || '')}</td><td class="num"><b>${fmt(x.q, 3).replace(/,000$/, '')}</b></td><td class="num">${fmt(x.cu, 4)}</td><td class="num">${fmt(x.v)}</td><td class="small">${a.metodo ? METODI[a.metodo] : 'Dell’inventario'}</td></tr>`).join('')
+    : `<tr><td colspan="8"><div class="empty">${arts().length ? 'Nessun articolo con questi filtri.' : 'Nessun articolo: inseriscili o importali da un file CSV.'}</div></td></tr>`;
+}
+function schedaArt(a) {
+  const c = CLI.cliente(); if (!c) return; const nuovo = !a; a = a || { um: 'pz', categoria: 'Merci', metodo: '' };
+  const d = dialogo({ titolo: nuovo ? 'Nuovo articolo' : `${a.codice} – ${a.descr}`, html: `<div class="fg"><label class="fld">Codice<input data-k="codice" class="mono"></label><label class="fld w2">Descrizione<input data-k="descr"></label><label class="fld">Unità di misura<input data-k="um"></label>
+    <label class="fld">Categoria<select data-k="categoria">${opz(CATEGORIE, a.categoria)}</select></label><label class="fld">Metodo di valutazione<select data-k="metodo"><option value="">Quello dell’inventario</option>${opz(Object.entries(METODI), a.metodo)}</select></label>
+    <label class="fld">Scorta minima<input data-k="scortaMin" data-num class="mono"></label><label class="fld">Valore di realizzo unitario<input data-k="valoreMercato" data-num class="mono"><span class="h">Se inferiore al costo, si valuta al realizzo (OIC 13).</span></label><label class="fld wa">Note<input data-k="note"></label></div>`,
+    pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }, { id: 'mov', t: 'Nuovo movimento' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, a);
+  d.on('mov', () => { d.chiudi(); schedaMov(null, a.id); });
+  d.on('del', async () => { if (MOV.some(m => m.artId === a.id)) { d.msg('L’articolo ha movimenti: elimina prima quelli.', 'err'); return; } if (await conferma('Eliminare l’articolo?', { si: 'Elimina', pericolo: true })) { await C_ART.elimina(a.id); d.chiudi(); } });
+  d.on('ok', async () => { const v = leggi(d.el); if (!v.codice || !v.descr) { d.msg('Indica codice e descrizione.', 'err'); return; } if (arts().some(x => x.codice === v.codice && x.id !== a.id)) { d.msg('Codice già usato.', 'err'); return; } await C_ART.salva({ ...a, ...v, clienteId: c.id }); d.chiudi(); toast('Articolo salvato.'); });
+}
+
+/* ---------------- movimenti ---------------- */
+function disegnaMov() {
+  const fa = $('#m-art').value; $('#m-art').innerHTML = '<option value="">Tutti gli articoli</option>' + arts().map(a => `<option value="${esc(a.id)}">${esc(a.codice)} – ${esc(a.descr)}</option>`).join(''); $('#m-art').value = fa;
+  const ids = new Set(arts().map(a => a.id)), dal = $('#m-dal').value, al = $('#m-al').value;
+  const L = MOV.filter(m => ids.has(m.artId) && (!fa || m.artId === fa)).sort((a, b) => a.data.localeCompare(b.data) || TIPI[b.tipo][1] - TIPI[a.tipo][1]);
+  const giac = new Map(); const R = [];
+  for (const m of L) { const g = (giac.get(m.artId) || 0) + TIPI[m.tipo][1] * num(m.qta); giac.set(m.artId, g); if ((!dal || m.data >= dal) && (!al || m.data <= al)) R.push({ m, g }); }
+  $('#mov').innerHTML = R.length ? R.reverse().slice(0, 1500).map(({ m, g }) => { const a = ART.find(x => x.id === m.artId), s = TIPI[m.tipo][1]; return `<tr class="click" data-m="${esc(m.id)}"><td class="nowrap">${itDate(m.data)}</td><td><span class="mono">${esc(a ? a.codice : '')}</span> ${esc(a ? a.descr : '')}</td><td><span class="pill ${s > 0 ? 'ok' : 'warn'}">${TIPI[m.tipo][0]}</span></td><td class="num">${s > 0 ? '+' : '−'}${fmt(m.qta, 3).replace(/,000$/, '')}</td><td class="num">${m.costo ? fmt(m.costo, 4) : ''}</td><td class="num">${m.costo ? fmt(num(m.qta) * num(m.costo)) : ''}</td><td class="small">${esc(m.doc || '')}</td><td class="num">${fmt(g, 3).replace(/,000$/, '')}</td></tr>`; }).join('') : '<tr><td colspan="8"><div class="empty">Nessun movimento.</div></td></tr>';
+}
+function schedaMov(m, artId) {
+  const c = CLI.cliente(); if (!c) return; if (!arts().length) { toast('Inserisci prima gli articoli.'); return; }
+  const nuovo = !m; m = m || { data: oggi(), tipo: 'acq', artId: artId || $('#m-art').value || arts()[0].id };
+  const d = dialogo({ titolo: nuovo ? 'Nuovo movimento' : 'Movimento di magazzino', html: `<div class="fg"><label class="fld w2">Articolo<select data-k="artId">${arts().map(a => `<option value="${esc(a.id)}"${a.id === m.artId ? ' selected' : ''}>${esc(a.codice)} – ${esc(a.descr)}</option>`).join('')}</select></label>
+    <label class="fld">Data<input type="date" data-k="data"></label><label class="fld">Tipo<select data-k="tipo">${opz(Object.entries(TIPI).map(([k, v]) => [k, v[0]]), m.tipo)}</select></label>
+    <label class="fld">Quantità<input data-k="qta" data-num class="mono"></label><label class="fld">Costo unitario<input data-k="costo" data-num class="mono"><span class="h">Per carichi, giacenze iniziali e resi a fornitore.</span></label>
+    <label class="fld">Anno dello strato (solo giacenza iniziale LIFO)<input data-k="strato" class="mono"></label><label class="fld w2">Documento<input data-k="doc" placeholder="es. Fattura 125 del 10/03"></label><label class="fld wa">Note<input data-k="note"></label></div>`,
+    pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, m);
+  d.on('del', async () => { if (await conferma('Eliminare il movimento?', { si: 'Elimina', pericolo: true })) { await C_MOV.elimina(m.id); d.chiudi(); } });
+  d.on('ok', async () => { const v = leggi(d.el); if (!num(v.qta) || num(v.qta) < 0) { d.msg('Indica una quantità positiva: il segno dipende dal tipo.', 'err'); return; } if (TIPI[v.tipo][2] && v.tipo !== 'resoF' && !num(v.costo)) { d.msg('Indica il costo unitario del carico.', 'err'); return; }
+    if (TIPI[v.tipo][1] < 0 && qtaAl(v.artId, v.data) - (m.id && m.artId === v.artId ? TIPI[m.tipo][1] * num(m.qta) : 0) < num(v.qta) - 1e-9) d.msg('Attenzione: la giacenza diventa negativa.', 'err');
+    await C_MOV.salva({ ...m, ...v, clienteId: c.id }); d.chiudi(); toast('Movimento salvato.'); });
+}
+async function importa(tipo) {
+  const c = CLI.cliente(); if (!c) return; const [f] = await SL.scegliFile('.csv,text/csv'); if (!f) return;
+  const R = SL.csvLeggi(await SL.leggiFile(f)); const head = R[0].join(' ').toLowerCase(), dati = /codice|descr|data/.test(head) ? R.slice(1) : R;
+  let n = 0, sk = 0;
+  if (tipo === 'art') { for (const r of dati) { const [cod, descr, um, cat] = r.map(x => String(x || '').trim()); if (!cod || arts().some(a => a.codice === cod)) { sk++; continue; } await C_ART.salva({ clienteId: c.id, codice: cod, descr: descr || cod, um: um || 'pz', categoria: CATEGORIE.find(x => x.toLowerCase() === String(cat).toLowerCase()) || 'Merci' }); n++; } }
+  else {
+    const mappa = { carico: 'acq', acquisto: 'acq', scarico: 'ven', vendita: 'ven', iniziale: 'ini', apertura: 'ini', 'reso cliente': 'resoC', 'reso fornitore': 'resoF', 'rettifica+': 'rett+', 'rettifica-': 'rett-', produzione: 'prod', consumo: 'cons' };
+    for (const r of dati) { const [dd, cod, ti, q, co, doc] = r.map(x => String(x || '').trim()); const a = arts().find(x => x.codice === cod); const t = mappa[ti.toLowerCase()] || (TIPI[ti] ? ti : null);
+      const data = /^\d{2}\/\d{2}\/\d{4}$/.test(dd) ? dd.split('/').reverse().join('-') : dd; if (!a || !t || !/^\d{4}-\d{2}-\d{2}$/.test(data) || !num(q)) { sk++; continue; }
+      await C_MOV.salva({ clienteId: c.id, artId: a.id, data, tipo: t, qta: Math.abs(num(q)), costo: num(co), doc: doc || '' }); n++; }
+  }
+  toast(`${n} righe importate${sk ? `, ${sk} scartate (codice mancante, già presente o tipo non riconosciuto)` : ''}.`);
+}
+
+/* ---------------- inventario ---------------- */
+function disegnaInv() {
+  const al = $('#i-data').value || fine, met = $('#i-met').value, I = inventario(al, met);
+  const prec = `${+al.slice(0, 4) - 1}-12-31`, Ip = inventario(prec, met), tot = r2(I.reduce((s, r) => s + r.vb, 0)), totP = r2(Ip.reduce((s, r) => s + r.vb, 0)), sval = r2(I.reduce((s, r) => s + r.sval, 0));
+  $('#i-kpi').innerHTML = `<div class="kpi"><span class="l">Rimanenze al ${itDate(al)}</span><span class="v">${eur(tot)}</span><span class="s">${I.length} articoli · ${METODI[met]}</span></div><div class="kpi"><span class="l">Rimanenze al ${itDate(prec)}</span><span class="v">${eur(totP)}</span></div><div class="kpi ${tot - totP >= 0 ? 'ok' : 'warn'}"><span class="l">Variazione</span><span class="v">${eur(tot - totP)}</span></div><div class="kpi ${sval ? 'warn' : ''}"><span class="l">Svalutazione al realizzo</span><span class="v">${eur(sval)}</span></div>`;
+  const gr = {}; I.forEach(r => (gr[r.a.categoria || 'Altro'] = gr[r.a.categoria || 'Altro'] || []).push(r));
+  $('#inv').innerHTML = I.length ? `<div class="tw"><table class="t"><thead><tr><th>Codice</th><th>Descrizione</th><th>U.M.</th><th class="num">Quantità</th><th class="num">Costo unitario</th><th class="num">Valore al costo</th><th class="num">Realizzo unitario</th><th class="num">Valore in bilancio</th></tr></thead><tbody>${Object.entries(gr).map(([g, R]) => `<tr class="gr"><td colspan="7">${esc(g)}</td><td class="num">${fmt(R.reduce((s, r) => s + r.vb, 0))}</td></tr>${R.map(r => `<tr><td class="mono">${esc(r.a.codice)}</td><td>${esc(r.a.descr)}${r.strati ? `<div class="small muted">strati: ${r.strati.map(s => `${s.y} ${fmt(s.q, 3).replace(/,000$/, '')} × ${fmt(s.c, 4)}`).join(' · ')}</div>` : ''}</td><td>${esc(r.a.um || '')}</td><td class="num">${fmt(r.q, 3).replace(/,000$/, '')}</td><td class="num">${fmt(r.cu, 4)}</td><td class="num">${fmt(r.v)}</td><td class="num">${r.vm ? fmt(r.vm, 4) : ''}</td><td class="num"><b>${fmt(r.vb)}</b></td></tr>`).join('')}`).join('')}<tr class="tot"><td colspan="7">Totale rimanenze</td><td class="num">${fmt(tot)}</td></tr></tbody></table></div>` : '<div class="empty">Nessuna giacenza alla data.</div>';
+  const var_ = r2(tot - totP);
+  $('#i-scr').innerHTML = I.length || Ip.length ? `<h3 style="margin-top:6px">Scritture di assestamento suggerite al ${itDate(al)}</h3><div class="lm" style="max-width:720px"><div><span>Rimanenze iniziali (storno a conto economico)</span><span>${eur(totP)}</span></div><div><span>Rimanenze finali (attivo circolante – C.I)</span><span>${eur(tot)}</span></div><div class="tot"><span>Variazione delle rimanenze (conto economico – voce ${/prime|sussidiarie|consumo/i.test(Object.keys(gr).join(' ')) ? 'B.11 per materie, A.2 per prodotti' : 'B.11'})</span><span>${var_ >= 0 ? 'aumento ' : 'diminuzione '}${eur(Math.abs(var_))}</span></div></div>` : '';
+}
+const righeInv = (al, met) => inventario(al, met).map(r => [r.a.categoria || '', r.a.codice, r.a.descr, r.a.um || '', r.q, r.cu, r.v, r.vm || '', r.vb]);
+$('#i-csv').onclick = () => csv(`inventario_${$('#i-data').value}.csv`, ['Categoria', 'Codice', 'Descrizione', 'U.M.', 'Quantità', 'Costo unitario', 'Valore al costo', 'Realizzo unitario', 'Valore in bilancio'], righeInv($('#i-data').value, $('#i-met').value));
+$('#i-stampa').onclick = () => { const c = CLI.cliente(), al = $('#i-data').value, I = inventario(al, $('#i-met').value); documento(`Inventario al ${itDate(al)}`, `<h1>Inventario delle rimanenze al ${itDate(al)}</h1><p class="small">${esc(nomeCli(c))} · ${METODI[$('#i-met').value]}</p>${tabInv(I)}`); };
+function tabInv(I) { const gr = {}; I.forEach(r => (gr[r.a.categoria || 'Altro'] = gr[r.a.categoria || 'Altro'] || []).push(r)); return `<table><thead><tr><th>Codice</th><th>Descrizione</th><th>U.M.</th><th class="n">Quantità</th><th class="n">Valore unitario</th><th class="n">Valore</th></tr></thead><tbody>${Object.entries(gr).map(([g, R]) => `<tr><td colspan="5"><b>${esc(g)}</b></td><td class="n"><b>${fmt(R.reduce((s, r) => s + r.vb, 0))}</b></td></tr>${R.map(r => `<tr><td>${esc(r.a.codice)}</td><td>${esc(r.a.descr)}</td><td>${esc(r.a.um || '')}</td><td class="n">${fmt(r.q, 3).replace(/,000$/, '')}</td><td class="n">${fmt(r.q ? r.vb / r.q : 0, 4)}</td><td class="n">${fmt(r.vb)}</td></tr>`).join('')}`).join('')}<tr class="tot"><td colspan="5">Totale rimanenze</td><td class="n">${fmt(I.reduce((s, r) => s + r.vb, 0))}</td></tr></tbody></table>`; }
+
+/* ---------------- conta fisica ---------------- */
+let CONTA = {};
+function disegnaConta() {
+  const al = $('#k-data').value || oggi();
+  $('#conta').innerHTML = arts().length ? arts().map(a => { const t = qtaAl(a.id, al), k = CONTA[a.id]; const dif = k === undefined || k === '' ? null : r2((num(k) - t) * 1000) / 1000; return `<tr><td class="mono">${esc(a.codice)}</td><td>${esc(a.descr)}</td><td>${esc(a.um || '')}</td><td class="num">${fmt(t, 3).replace(/,000$/, '')}</td><td style="width:140px"><input class="num" data-k-a="${esc(a.id)}" value="${k ?? ''}" inputmode="decimal"></td><td class="num ${dif ? 'b' : ''}" style="color:${dif > 0 ? 'var(--ok)' : dif < 0 ? 'var(--err)' : 'inherit'}">${dif === null ? '' : (dif > 0 ? '+' : '') + fmt(dif, 3).replace(/,000$/, '')}</td></tr>`; }).join('') : '<tr><td colspan="6"><div class="empty">Nessun articolo.</div></td></tr>';
+}
+$('#conta').addEventListener('change', e => { const i = e.target.closest('[data-k-a]'); if (i) { CONTA[i.dataset.kA] = i.value.trim() === '' ? '' : num(i.value); disegnaConta(); } });
+$('#k-data').onchange = disegnaConta;
+$('#k-rett').onclick = async () => {
+  const c = CLI.cliente(), al = $('#k-data').value; if (!c || !al) return;
+  const R = arts().map(a => ({ a, d: CONTA[a.id] === undefined || CONTA[a.id] === '' ? 0 : r2((num(CONTA[a.id]) - qtaAl(a.id, al)) * 1000) / 1000 })).filter(x => x.d);
+  if (!R.length) { toast('Nessuna differenza da rettificare.'); return; }
+  if (!await conferma(`Generare ${R.length} rettifiche di magazzino alla data ${itDate(al)}?`, { si: 'Genera' })) return;
+  for (const x of R) await C_MOV.salva({ clienteId: c.id, artId: x.a.id, data: al, tipo: x.d > 0 ? 'rett+' : 'rett-', qta: Math.abs(x.d), doc: `Conta fisica del ${itDate(al)}` });
+  await C_CONTE.salva({ clienteId: c.id, data: al, righe: CONTA, rettifiche: R.length }); CONTA = {}; toast('Rettifiche registrate.'); disegnaConta();
+};
+$('#k-stampa').onclick = () => { const c = CLI.cliente(), al = $('#k-data').value; documento('Foglio di conta', `<h1>Foglio di conta fisica</h1><p class="small">${esc(nomeCli(c))} · data ${itDate(al)}</p><table><thead><tr><th>Codice</th><th>Descrizione</th><th>U.M.</th><th class="n">Teorica</th><th class="n">Contata</th><th>Note</th></tr></thead><tbody>${arts().map(a => `<tr><td>${esc(a.codice)}</td><td>${esc(a.descr)}</td><td>${esc(a.um || '')}</td><td class="n">${fmt(qtaAl(a.id, al), 3).replace(/,000$/, '')}</td><td style="width:22mm;border-bottom:.8pt solid #333"></td><td style="width:40mm;border-bottom:.8pt solid #333"></td></tr>`).join('')}</tbody></table><div class="firma"><div>Data<i></i></div><div>Firma dell’incaricato<i></i></div></div>`); };
+
+/* ---------------- libro degli inventari ---------------- */
+async function datiLibro() {
+  const c = CLI.cliente(), al = $('#l-data').value || fine, reg = $('#l-reg').value, I = inventario(al, $('#l-met').value);
+  let conti = null;
+  if (reg) { const r = await SL.portale().giornale(reg, c.id, { anno: +al.slice(0, 4), al, senzaChiusura: true }); if (r.errore) throw new Error(r.errore); conti = r.conti; }
+  return { c, al, I, conti };
+}
+function corpoLibro({ c, al, I, conti }) {
+  const sez = (titolo, L, segno) => { const R = L.map(x => ({ ...x, s: r2((x.dare - x.avere) * segno) })).filter(x => Math.abs(x.s) > 0.004); return `<h2>${titolo}</h2><table><thead><tr><th>Conto</th><th>Descrizione</th><th class="n">Importo</th></tr></thead><tbody>${R.map(x => `<tr><td>${esc(x.conto)}</td><td>${esc(x.desc)}</td><td class="n">${fmt(x.s)}</td></tr>`).join('')}<tr class="tot"><td colspan="2">Totale</td><td class="n">${fmt(R.reduce((s, x) => s + x.s, 0))}</td></tr></tbody></table>`; };
+  let h = `<h1>Libro degli inventari</h1><p><b>${esc(nomeCli(c))}</b> · C.F. ${esc(c.cf || '')}${c.piva && c.piva !== c.cf ? ' · P.IVA ' + esc(c.piva) : ''}<br>Inventario redatto al ${itDate(al)} ai sensi dell’art. 2217 del codice civile.</p>`;
+  if (conti) { const att = conti.filter(x => x.tipo === 'A'), pas = conti.filter(x => x.tipo === 'P'), ric = conti.filter(x => x.tipo === 'R'), cos = conti.filter(x => x.tipo === 'C');
+    const R = ric.reduce((s, x) => s + x.avere - x.dare, 0), C = cos.reduce((s, x) => s + x.dare - x.avere, 0);
+    h += sez('Attività', att, 1) + sez('Passività e patrimonio netto', pas, -1) + sez('Costi', cos, 1) + sez('Ricavi', ric, -1) + `<div class="box"><b>${R - C >= 0 ? 'Utile' : 'Perdita'} risultante dai saldi contabili: ${fmt(Math.abs(R - C))}</b></div>`; }
+  h += `<h2>Rimanenze di magazzino</h2>${$('#l-dett').checked ? tabInv(I) : `<p>Valore complessivo delle rimanenze: <b>${fmt(I.reduce((s, r) => s + r.vb, 0))}</b></p>`}<p class="small">Criterio di valutazione: ${esc(METODI[$('#l-met').value])}, con il confronto con il valore di realizzazione desumibile dall’andamento del mercato (art. 2426, n. 9, c.c.).</p>
+  <div class="firma"><div>Luogo e data<i></i></div><div>Il legale rappresentante<i>${esc(c.rappNome || nomeCli(c))}</i></div></div>`;
+  return h;
+}
+$('#l-pdf').onclick = async () => {
+  $('#l-msg').textContent = 'Preparazione…';
+  try {
+    const D = await datiLibro(), jsPDF = await SL.jspdf(), doc = new jsPDF({ unit: 'mm', format: 'a4' }), A = D.al.slice(0, 4);
+    const W = doc.internal.pageSize.getWidth(), p0 = +$('#l-pag').value || 1;
+    let y = 28; const tab = (titolo, body, colonne, foot) => { doc.autoTable({ startY: y, margin: { top: 24, left: 12, right: 12, bottom: 14 }, head: [[{ content: titolo, colSpan: colonne.length, styles: { halign: 'left', fillColor: [233, 238, 243], textColor: 20 } }], colonne], body, foot: foot ? [foot] : undefined, styles: { fontSize: 7.6, cellPadding: 1 }, headStyles: { fillColor: [14, 33, 49] }, footStyles: { fillColor: [229, 236, 242], textColor: 20 }, columnStyles: { [colonne.length - 1]: { halign: 'right' }, ...(colonne.length > 4 ? { 3: { halign: 'right' }, 4: { halign: 'right' } } : {}) }, rowPageBreak: 'avoid' }); y = doc.lastAutoTable.finalY + 6; };
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(`Inventario redatto al ${itDate(D.al)} ai sensi dell'art. 2217 c.c.`, 12, 24);
+    if (D.conti) {
+      const sez = (t, tipo, segno) => { const R = D.conti.filter(x => x.tipo === tipo).map(x => [x.conto, x.desc, r2((x.dare - x.avere) * segno)]).filter(x => Math.abs(x[2]) > 0.004); tab(t, R.map(x => [x[0], x[1], fmt(x[2])]), ['Conto', 'Descrizione', 'Importo'], ['', 'Totale', fmt(R.reduce((s, x) => s + x[2], 0))]); };
+      sez('ATTIVITA', 'A', 1); sez('PASSIVITA E PATRIMONIO NETTO', 'P', -1); sez('COSTI', 'C', 1); sez('RICAVI', 'R', -1);
+    }
+    const tot = r2(D.I.reduce((s, r) => s + r.vb, 0));
+    tab('RIMANENZE DI MAGAZZINO', $('#l-dett').checked ? D.I.map(r => [r.a.codice, r.a.descr, r.a.um || '', fmt(r.q, 3).replace(/,000$/, ''), fmt(r.q ? r.vb / r.q : 0, 4), fmt(r.vb)]) : [], $('#l-dett').checked ? ['Codice', 'Descrizione', 'U.M.', 'Quantità', 'Valore unitario', 'Valore'] : ['', 'Totale'], $('#l-dett').checked ? ['', 'Totale rimanenze', '', '', '', fmt(tot)] : ['', fmt(tot)]);
+    if (y > 262) { doc.addPage(); y = 30; }
+    doc.setFontSize(8); doc.text(`Criterio di valutazione delle rimanenze: ${METODI[$('#l-met').value]}.`, 12, y); doc.text('Il legale rappresentante ______________________________', W - 12, y + 14, { align: 'right' });
+    const n = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(nomeCli(D.c), 12, 11); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.text(`C.F. ${D.c.cf || ''}`, 12, 15); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text('LIBRO DEGLI INVENTARI', W - 12, 11, { align: 'right' }); doc.setFontSize(9); doc.text(`Pag. ${A}/${p0 + i - 1}`, W - 12, 16, { align: 'right' }); doc.setLineWidth(0.4); doc.line(12, 19, W - 12, 19); }
+    await SL.salvaPdf(doc, `libro-inventari_${nomeCli(D.c).replace(/[^\w]+/g, '-')}_${D.al}.pdf`); $('#l-msg').textContent = `PDF pronto: pagine ${A}/${p0}–${A}/${p0 + n - 1}.`;
+  } catch (e) { $('#l-msg').textContent = 'Non riuscito: ' + (e.message || e); }
+};
+$('#l-word').onclick = async () => { try { const D = await datiLibro(); word(`libro-inventari_${D.al}.doc`, 'Libro degli inventari', corpoLibro(D)); } catch (e) { toast('Non riuscito: ' + (e.message || e)); } };
+
+/* ---------------- eventi ---------------- */
+$('#a-nuovo').onclick = () => schedaArt(); $('#m-nuovo').onclick = () => schedaMov(); $('#a-imp').onclick = () => importa('art'); $('#a-imp-m').onclick = () => importa('mov');
+['#a-q', '#a-cat', '#a-sotto'].forEach(s => $(s).addEventListener('input', disegnaArt));
+['#m-art', '#m-dal', '#m-al'].forEach(s => $(s).addEventListener('change', disegnaMov));
+['#i-data', '#i-met'].forEach(s => $(s).addEventListener('change', disegnaInv));
+$('#m-csv').onclick = () => { const ids = new Set(arts().map(a => a.id)); csv(`movimenti-magazzino_${oggi()}.csv`, ['Data', 'Codice', 'Descrizione', 'Tipo', 'Quantità', 'Costo unitario', 'Documento'], MOV.filter(m => ids.has(m.artId)).sort((a, b) => a.data.localeCompare(b.data)).map(m => { const a = ART.find(x => x.id === m.artId); return [itDate(m.data), a ? a.codice : '', a ? a.descr : '', TIPI[m.tipo][0], TIPI[m.tipo][1] * num(m.qta), num(m.costo), m.doc || '']; })); };
+document.addEventListener('click', e => { const a = e.target.closest('tr[data-a]'); if (a) schedaArt(ART.find(x => x.id === a.dataset.a)); const m = e.target.closest('tr[data-m]'); if (m) schedaMov(MOV.find(x => x.id === m.dataset.m)); });
+const T = SL.tabs($('#tabs'), () => tutto());
+function tutto() { const t = T.attiva(); if (t === 'mov') disegnaMov(); else if (t === 'inv') disegnaInv(); else if (t === 'conta') disegnaConta(); else if (t === 'art') disegnaArt(); const r = SL.portale() && SL.portale().regimeCliente ? SL.portale().regimeCliente(CLI.value) : ''; if (r === 'ord' || r === 'semp') $('#l-reg').value = $('#l-reg').value || r; }
+C_ART.ascolta(L => { ART = L; tutto(); });
+C_MOV.ascolta(L => { MOV = L; tutto(); });
+C_CONTE.ascolta(L => { CONTE = L; });
+Clienti.onChange(tutto);
+window.SL_SOGGETTO = () => nomeCli(CLI.cliente());
+})();
+</script>

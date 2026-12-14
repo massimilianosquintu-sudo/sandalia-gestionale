@@ -1,0 +1,221 @@
+<!--@app prot-->
+<!--@titolo Protocollo e documenti-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Adempimenti dello Studio</p><h1>Protocollo e documenti</h1>
+        <p class="lead">Registro di protocollo dello Studio con numerazione annuale, fascicoli dei clienti e allegati. Le registrazioni non si cancellano: si annullano indicando il motivo.</p></div>
+      <div class="row no-print"><button class="btn pri" id="b-nuovo">Nuovo protocollo</button></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="reg">Registro<span class="c" id="c-reg"></span></button><button data-tab="fasc">Fascicoli dei clienti</button><button data-tab="lav">Da lavorare<span class="c" id="c-lav"></span></button><button data-tab="stampa">Stampa del registro</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="drop no-print" id="drop">Trascina qui uno o più documenti per protocollarli in entrata, oppure usa «Nuovo protocollo».</div>
+
+  <section data-pane="reg" class="card">
+    <div class="tools">
+      <label class="small muted">Anno <select id="f-anno"></select></label>
+      <div class="seg" id="f-verso"></div>
+      <div id="f-cli"></div>
+      <select id="f-cat" aria-label="Categoria"></select>
+      <input class="srch" id="f-q" type="search" placeholder="Cerca per oggetto, controparte, numero">
+      <button class="btn sm" id="b-csv">Esporta Excel</button>
+    </div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Numero</th><th>Data</th><th>Verso</th><th>Cliente</th><th>Mittente / destinatario</th><th>Oggetto</th><th>Mezzo</th><th>Stato</th><th></th></tr></thead><tbody id="reg"></tbody></table></div>
+    <p class="note" id="reg-n"></p>
+  </section>
+
+  <section data-pane="fasc" class="card" hidden>
+    <div class="row sp"><div id="fa-cli"></div><span class="note" id="fa-n"></span></div>
+    <div id="fasc"></div>
+  </section>
+
+  <section data-pane="lav" class="card" hidden>
+    <h2>Documenti da lavorare</h2><p class="sub">Protocolli aperti o in lavorazione, con l’eventuale termine di risposta.</p>
+    <div id="lav"></div>
+  </section>
+
+  <section data-pane="stampa" class="card" hidden>
+    <h2>Stampa del registro di protocollo</h2>
+    <div class="fg"><label class="fld">Dal<input type="date" id="s-da"></label><label class="fld">Al<input type="date" id="s-a"></label>
+      <label class="fld">Verso<select id="s-verso"><option value="">Tutti</option><option value="E">Entrata</option><option value="U">Uscita</option><option value="I">Interno</option></select></label>
+      <label class="fld chk"><input type="checkbox" id="s-ann" checked> Includi i protocolli annullati</label></div>
+    <div class="row"><button class="btn pri" id="s-stampa">Stampa</button><button class="btn" id="s-word">Word</button><button class="btn" id="s-pdf">PDF</button></div>
+    <p class="note">Il registro giornaliero di protocollo si stampa indicando la stessa data in «dal» e «al».</p>
+  </section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, oggi, itDate, pad, coll, Clienti, nomeCli, selCliente, dialogo, conferma, leggi, scrivi, opz, toast, csv, scarica, quando, giorni, leggiFile, documento, word } = SL;
+await SL.avvia();
+const C_REG = coll('registro'), C_ALL = coll('allegati');
+const VERSO = { E: 'Entrata', U: 'Uscita', I: 'Interno' };
+const MEZZI = ['PEC', 'E-mail', 'WhatsApp', 'Consegna a mano', 'Posta ordinaria', 'Raccomandata', 'Cassetto fiscale', 'Area riservata AdE', 'SDI', 'Telemaco / CCIAA', 'Telefono', 'Altro'];
+const CATEGORIE = ['Fiscale e dichiarazioni', 'Contabilità', 'Bilancio e CCIAA', 'Avvisi e atti dell’Amministrazione', 'Lavoro e previdenza', 'Societario', 'Contenzioso', 'Contratti e incarichi', 'Amministrazione dello Studio', 'Altro'];
+const STATI = { aperto: ['Da lavorare', 'warn'], lavorazione: ['In lavorazione', 'acc'], archiviato: ['Archiviato', 'ok'] };
+const OPERATORI = ['Massimiliano', 'Tonella'];
+const MAX = 8 * 1024 * 1024;
+let REG = [];
+const numero = r => `${r.anno}/${pad(r.num, 6)}`;
+const ora = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+/* ---------------- numerazione: progressivo per anno, verificato sull'archivio ---------------- */
+async function prossimo(anno) {
+  let n = REG.filter(r => r.anno === anno).reduce((m, r) => Math.max(m, r.num || 0), 0) + 1;
+  for (let i = 0; i < 50; i++) { const ex = await C_REG.get(`${anno}-${pad(n, 6)}`); if (!ex) return n; n++; }
+  throw new Error('numerazione non disponibile');
+}
+
+/* ---------------- registro ---------------- */
+const yy = +oggi().slice(0, 4);
+let VER = '';
+const fCli = selCliente($('#f-cli'), { tutti: 'Tutti i clienti', onChange: () => disegna() });
+$('#f-cat').innerHTML = '<option value="">Tutte le categorie</option>' + opz(CATEGORIE);
+function anni() { const s = new Set(REG.map(r => r.anno)); s.add(yy); return [...s].sort((a, b) => b - a); }
+function filtrati() {
+  const A = +$('#f-anno').value || yy, q = $('#f-q').value.trim().toLowerCase(), fc = fCli.value, cat = $('#f-cat').value;
+  return REG.filter(r => r.anno === A && (!VER || r.verso === VER) && (!fc || r.clienteId === fc) && (!cat || r.categoria === cat) &&
+    (!q || [numero(r), r.oggetto, r.controparte, r.rifEsterno, r.note, nomeCli(Clienti.byId(r.clienteId))].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => b.num - a.num);
+}
+const riga = r => `<tr class="click ${r.annullato ? 'off' : ''}" data-id="${esc(r.id)}"><td class="mono nowrap"><b>${esc(numero(r))}</b></td><td class="nowrap">${itDate(r.data)}<div class="small muted">${esc(r.ora || '')}</div></td>
+  <td><span class="pill ${r.verso === 'E' ? 'acc' : r.verso === 'U' ? 'warn' : ''}">${VERSO[r.verso] || ''}</span></td><td>${esc(nomeCli(Clienti.byId(r.clienteId)) || '—')}</td><td>${esc(r.controparte || '')}</td>
+  <td><b>${esc(r.oggetto || '')}</b>${r.annullato ? `<div class="small" style="color:var(--err)">Annullato il ${itDate(r.annullato.data)}: ${esc(r.annullato.motivo)}</div>` : ''}${(r.allegati || []).length ? `<div class="small muted">📎 ${r.allegati.length} ${r.allegati.length === 1 ? 'allegato' : 'allegati'}</div>` : ''}</td>
+  <td class="small">${esc(r.mezzo || '')}</td><td>${r.annullato ? '<span class="pill err">Annullato</span>' : `<span class="pill ${STATI[r.stato]?.[1] || ''}">${STATI[r.stato]?.[0] || ''}</span>`}${r.scadRisposta && r.stato !== 'archiviato' && !r.annullato ? `<div class="small ${giorni(oggi(), r.scadRisposta) < 0 ? 'note err' : 'muted'}">entro ${itDate(r.scadRisposta)}</div>` : ''}</td><td class="act"><button class="btn sm" data-seg="${esc(r.id)}" title="Segnatura di protocollo">Etichetta</button></td></tr>`;
+function disegna() {
+  const A = $('#f-anno').value; $('#f-anno').innerHTML = opz(anni(), A || yy);
+  $('#f-verso').innerHTML = [['', 'Tutti'], ['E', 'Entrata'], ['U', 'Uscita'], ['I', 'Interno']].map(([k, t]) => `<button data-v="${k}" aria-pressed="${VER === k}">${t}</button>`).join('');
+  const L = filtrati();
+  $('#reg').innerHTML = L.length ? L.map(riga).join('') : `<tr><td colspan="9"><div class="empty">${REG.length ? 'Nessun protocollo corrisponde ai filtri.' : 'Il registro è vuoto: premi «Nuovo protocollo» o trascina un documento.'}</div></td></tr>`;
+  const tot = REG.filter(r => r.anno === (+$('#f-anno').value || yy)).length;
+  $('#reg-n').textContent = `${L.length} di ${tot} protocolli dell’anno.`;
+  $('#c-reg').textContent = tot || '';
+  const lav = REG.filter(r => !r.annullato && r.stato !== 'archiviato');
+  $('#c-lav').textContent = lav.length || ''; $('#c-lav').className = 'c' + (lav.some(r => r.scadRisposta && r.scadRisposta <= oggi()) ? ' hot' : '');
+  const t = T.attiva(); if (t === 'fasc') disegnaFasc(); else if (t === 'lav') disegnaLav();
+}
+$('#f-verso').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { VER = b.dataset.v; disegna(); } });
+['#f-anno', '#f-cat'].forEach(s => $(s).addEventListener('change', disegna));
+$('#f-q').addEventListener('input', disegna);
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-seg]'); if (s) { e.stopPropagation(); segnatura(REG.find(r => r.id === s.dataset.seg)); return; }
+  const r = e.target.closest('tr[data-id]'); if (r) scheda(REG.find(x => x.id === r.dataset.id));
+});
+
+/* ---------------- scheda del protocollo ---------------- */
+function scheda(r, files) {
+  const nuovo = !r;
+  r = r || { anno: yy, data: oggi(), ora: ora(), verso: 'E', mezzo: 'PEC', stato: 'aperto', categoria: CATEGORIE[0], clienteId: Clienti.attivo() || '', allegati: [] };
+  const pend = [...(files || [])].map(f => ({ f, nome: f.name, tipo: f.type, size: f.size }));
+  if (nuovo && pend.length && !r.oggetto) r.oggetto = pend.map(x => x.nome.replace(/\.[^.]+$/, '')).join(', ').slice(0, 180);
+  const d = dialogo({ titolo: nuovo ? 'Nuovo protocollo' : `Protocollo ${numero(r)}`, size: 'lg', html: `
+    ${r.annullato ? `<div class="banner err"><p><b>Protocollo annullato</b> il ${itDate(r.annullato.data)}: ${esc(r.annullato.motivo)}</p></div>` : ''}
+    <div class="fg">
+      <label class="fld">Data di protocollo<input type="date" data-k="data" ${nuovo ? '' : 'disabled'}></label>
+      <label class="fld">Ora<input data-k="ora" ${nuovo ? '' : 'disabled'}></label>
+      <label class="fld">Verso<select data-k="verso" ${nuovo ? '' : 'disabled'}>${opz(Object.entries(VERSO), r.verso)}</select></label>
+      <label class="fld">Mezzo<select data-k="mezzo">${opz(MEZZI, r.mezzo)}</select></label>
+      <label class="fld w2">Cliente<select data-k="clienteId"><option value="">— Nessun cliente —</option>${Clienti.tutti().map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}</option>`).join('')}</select></label>
+      <label class="fld w2">Mittente o destinatario<input data-k="controparte" placeholder="es. Agenzia delle Entrate – DP Sassari"></label>
+      <label class="fld wa">Oggetto<input data-k="oggetto" required></label>
+      <label class="fld">Categoria<select data-k="categoria">${opz(CATEGORIE, r.categoria)}</select></label>
+      <label class="fld">Riferimento esterno<input data-k="rifEsterno" placeholder="Prot. del mittente"></label>
+      <label class="fld">Data del documento<input type="date" data-k="dataDoc"></label>
+      <label class="fld">Operatore<select data-k="operatore"><option value="">—</option>${opz(OPERATORI, r.operatore)}</select></label>
+      <label class="fld">Stato<select data-k="stato">${opz(Object.entries(STATI).map(([k, v]) => [k, v[0]]), r.stato)}</select></label>
+      <label class="fld">Rispondere o lavorare entro<input type="date" data-k="scadRisposta"></label>
+      <label class="fld wa">Note<textarea data-k="note"></textarea></label>
+    </div>
+    <fieldset><legend>Allegati</legend><div id="d-all"></div><div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="d-add">Aggiungi file</button><span class="small muted">Fino a 8 MB per file.</span></div></fieldset>`,
+    pulsanti: [...(!nuovo && !r.annullato ? [{ id: 'ann', t: 'Annulla protocollo', cls: 'danger' }, { id: 'seg', t: 'Etichetta' }] : []), { id: 'ok', t: nuovo ? 'Protocolla' : 'Salva', cls: 'pri' }] });
+  scrivi(d.el, r);
+  const all = () => { d.$('#d-all').innerHTML = (r.allegati || []).map(a => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:5px 0"><span>📎 ${esc(a.nome)} <span class="small muted">${Math.round(a.size / 1024)} KB</span></span><button type="button" class="btn sm" data-dl="${esc(a.id)}">Apri</button></div>`).join('') + pend.map((a, i) => `<div class="row" style="justify-content:space-between;padding:5px 0"><span>➕ ${esc(a.nome)} <span class="small muted">${Math.round(a.size / 1024)} KB${a.size > MAX ? ' · troppo grande' : ''}</span></span><button type="button" class="btn sm ghost" data-rm="${i}">Togli</button></div>`).join('') || '<p class="small muted" style="margin:0">Nessun allegato.</p>'; };
+  all();
+  d.el.addEventListener('click', async e => {
+    if (e.target.closest('#d-add')) { const fs = await SL.scegliFile('', true); pend.push(...fs.map(f => ({ f, nome: f.name, tipo: f.type, size: f.size }))); all(); }
+    const rm = e.target.closest('[data-rm]'); if (rm) { pend.splice(+rm.dataset.rm, 1); all(); }
+    const dl = e.target.closest('[data-dl]'); if (dl) apriAllegato(dl.dataset.dl);
+  });
+  d.on('seg', () => segnatura(r));
+  d.on('ann', async () => {
+    const m = await SL.chiedi('Annulla protocollo', 'Motivo dell’annullamento (resta nel registro)', { area: true, ok: 'Annulla il protocollo' }); if (!m) return;
+    r.annullato = { data: oggi(), motivo: m.trim(), operatore: d.$('[data-k=operatore]').value }; r.scad = [];
+    await C_REG.salva(r); d.chiudi(); toast(`Protocollo ${numero(r)} annullato.`);
+  });
+  d.on('ok', async b => {
+    const v = leggi(d.el); if (!v.oggetto) { d.msg('Indica l’oggetto.', 'err'); return; }
+    if (pend.some(x => x.size > MAX)) { d.msg('Togli i file oltre 8 MB.', 'err'); return; }
+    b.disabled = true; d.msg('Salvataggio…');
+    try {
+      const o = { ...r, ...v }; if (!nuovo) { o.data = r.data; o.ora = r.ora; o.verso = r.verso; }
+      if (nuovo) { o.anno = +o.data.slice(0, 4); o.num = await prossimo(o.anno); o.id = `${o.anno}-${pad(o.num, 6)}`; o.creato = new Date().toISOString(); }
+      o.allegati = o.allegati || [];
+      for (const x of pend) { const id = SL.uid(); await C_ALL.salva({ id, protId: o.id, nome: x.nome, tipo: x.tipo, size: x.size, dati: await leggiFile(x.f, 'url') }); o.allegati.push({ id, nome: x.nome, tipo: x.tipo, size: x.size }); }
+      o.scad = o.scadRisposta && o.stato !== 'archiviato' ? [{ data: o.scadRisposta, titolo: `Protocollo ${numero(o)}: ${o.oggetto}` }] : [];
+      await C_REG.salva(o); d.chiudi(); toast(nuovo ? `Protocollato con il numero ${numero(o)}.` : 'Protocollo aggiornato.');
+    } catch (e) { b.disabled = false; d.msg('Salvataggio non riuscito: ' + (e.message || e), 'err'); }
+  });
+}
+async function apriAllegato(id) {
+  const a = await C_ALL.get(id); if (!a || !a.dati) { toast('Allegato non trovato.'); return; }
+  const blob = await (await fetch(a.dati)).blob(); scarica(a.nome, blob, a.tipo || blob.type);
+}
+function segnatura(r) {
+  if (!r) return; const s = SL.studio(), c = Clienti.byId(r.clienteId);
+  documento(`Segnatura ${numero(r)}`, `<div class="box" style="width:95mm;font-size:10pt"><b>${esc(s.nome)}</b><br>Protocollo n. <b>${esc(numero(r))}</b><br>del ${itDate(r.data)} ore ${esc(r.ora || '')} · ${esc(VERSO[r.verso])}<br>${c ? 'Cliente: ' + esc(nomeCli(c)) + '<br>' : ''}<span class="small">${esc(r.categoria || '')}</span></div>`, { senzaIntestazione: true });
+}
+$('#b-nuovo').onclick = () => scheda();
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); drop.classList.add('on'); }));
+['dragleave', 'drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || e.target === drop) drop.classList.remove('on'); }));
+document.addEventListener('drop', e => { const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) scheda(null, fs); });
+drop.onclick = async () => { const fs = await SL.scegliFile('', true); if (fs.length) scheda(null, fs); };
+drop.style.cursor = 'pointer';
+
+/* ---------------- fascicoli ---------------- */
+const faCli = selCliente($('#fa-cli'), { etichetta: 'Cliente', onChange: () => disegnaFasc() });
+function disegnaFasc() {
+  const c = faCli.cliente(); if (!c) { $('#fasc').innerHTML = '<div class="empty">Seleziona un cliente.</div>'; return; }
+  const L = REG.filter(r => r.clienteId === c.id).sort((a, b) => (b.data + b.num).localeCompare(a.data + a.num));
+  $('#fa-n').textContent = `${L.length} documenti protocollati`;
+  const gr = {}; L.forEach(r => (gr[r.categoria || 'Altro'] = gr[r.categoria || 'Altro'] || []).push(r));
+  $('#fasc').innerHTML = L.length ? Object.entries(gr).map(([g, R]) => `<h3 style="margin-top:6px">${esc(g)} <span class="pill">${R.length}</span></h3><div class="tw"><table class="t"><tbody>${R.map(riga).join('')}</tbody></table></div>`).join('') : '<div class="empty">Nessun documento protocollato per questo cliente.</div>';
+}
+function disegnaLav() {
+  const L = REG.filter(r => !r.annullato && r.stato !== 'archiviato').sort((a, b) => String(a.scadRisposta || '9999').localeCompare(String(b.scadRisposta || '9999')) || a.num - b.num);
+  $('#lav').innerHTML = L.length ? `<div class="tw"><table class="t"><thead><tr><th>Numero</th><th>Data</th><th>Verso</th><th>Cliente</th><th>Mittente / destinatario</th><th>Oggetto</th><th>Mezzo</th><th>Stato</th><th></th></tr></thead><tbody>${L.map(riga).join('')}</tbody></table></div>` : '<div class="empty">Nessun documento da lavorare.</div>';
+}
+
+/* ---------------- stampa ---------------- */
+$('#s-da').value = oggi().slice(0, 4) + '-01-01'; $('#s-a').value = oggi();
+function corpoRegistro() {
+  const da = $('#s-da').value, a = $('#s-a').value, v = $('#s-verso').value, ann = $('#s-ann').checked;
+  const L = REG.filter(r => r.data >= da && r.data <= a && (!v || r.verso === v) && (ann || !r.annullato)).sort((x, y) => x.anno - y.anno || x.num - y.num);
+  return { L, html: `<h1>Registro di protocollo</h1><p class="small">Dal ${itDate(da)} al ${itDate(a)}${v ? ' · ' + VERSO[v] : ''} · ${L.length} registrazioni</p>
+  <table><thead><tr><th>Numero</th><th>Data e ora</th><th>Verso</th><th>Mezzo</th><th>Cliente</th><th>Mittente / destinatario</th><th>Oggetto</th><th>All.</th></tr></thead><tbody>${L.map(r => `<tr><td><b>${esc(numero(r))}</b></td><td>${itDate(r.data)} ${esc(r.ora || '')}</td><td>${VERSO[r.verso]}</td><td>${esc(r.mezzo || '')}</td><td>${esc(nomeCli(Clienti.byId(r.clienteId)))}</td><td>${esc(r.controparte || '')}</td><td>${esc(r.oggetto || '')}${r.rifEsterno ? `<br><span class="small">Rif. ${esc(r.rifEsterno)}</span>` : ''}${r.annullato ? `<br><span class="small"><b>ANNULLATO</b> il ${itDate(r.annullato.data)}: ${esc(r.annullato.motivo)}</span>` : ''}</td><td class="c">${(r.allegati || []).length || ''}</td></tr>`).join('')}</tbody></table>` };
+}
+$('#s-stampa').onclick = () => { const { html } = corpoRegistro(); documento('Registro di protocollo', html, { orizzontale: true }); };
+$('#s-word').onclick = () => { const { html } = corpoRegistro(); word(`registro-protocollo_${$('#s-da').value}_${$('#s-a').value}.doc`, 'Registro di protocollo', html); };
+$('#s-pdf').onclick = async () => {
+  try {
+    const { L } = corpoRegistro(), jsPDF = await SL.jspdf(), doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }), s = SL.studio();
+    doc.setFontSize(13); doc.text(`Registro di protocollo – ${s.nome}`, 14, 14); doc.setFontSize(9); doc.text(`Dal ${itDate($('#s-da').value)} al ${itDate($('#s-a').value)} · ${L.length} registrazioni`, 14, 20);
+    doc.autoTable({ startY: 24, styles: { fontSize: 8, cellPadding: 1.6 }, headStyles: { fillColor: [14, 33, 49] }, head: [['Numero', 'Data', 'Verso', 'Mezzo', 'Cliente', 'Mittente / destinatario', 'Oggetto', 'All.']],
+      body: L.map(r => [numero(r), `${itDate(r.data)} ${r.ora || ''}`, VERSO[r.verso], r.mezzo || '', nomeCli(Clienti.byId(r.clienteId)), r.controparte || '', (r.oggetto || '') + (r.annullato ? ` [ANNULLATO ${itDate(r.annullato.data)}: ${r.annullato.motivo}]` : ''), String((r.allegati || []).length || '')]),
+      didDrawPage: () => { doc.setFontSize(7.5); doc.text(`Pagina ${doc.internal.getNumberOfPages()}`, 283, 203, { align: 'right' }); } });
+    await SL.salvaPdf(doc, `registro-protocollo_${$('#s-da').value}_${$('#s-a').value}.pdf`);
+  } catch (e) { toast('PDF non riuscito: ' + (e.message || e)); }
+};
+$('#b-csv').onclick = () => csv(`protocollo_${$('#f-anno').value}.csv`, ['Numero', 'Data', 'Ora', 'Verso', 'Mezzo', 'Cliente', 'Codice fiscale', 'Mittente/destinatario', 'Oggetto', 'Categoria', 'Rif. esterno', 'Stato', 'Termine', 'Allegati', 'Annullato'],
+  filtrati().map(r => { const c = Clienti.byId(r.clienteId); return [numero(r), itDate(r.data), r.ora || '', VERSO[r.verso], r.mezzo || '', nomeCli(c), c ? c.cf || '' : '', r.controparte || '', r.oggetto || '', r.categoria || '', r.rifEsterno || '', STATI[r.stato]?.[0] || '', itDate(r.scadRisposta), (r.allegati || []).length, r.annullato ? r.annullato.motivo : '']; }));
+
+const T = SL.tabs($('#tabs'), t => { if (t === 'fasc') disegnaFasc(); else if (t === 'lav') disegnaLav(); });
+C_REG.ascolta(L => { REG = L.filter(r => r.anno && r.num); disegna(); });
+Clienti.onChange(disegna);
+window.SL_SOGGETTO = () => T.attiva() === 'fasc' ? nomeCli(faCli.cliente()) : '';
+window.SL_ANNO = () => $('#f-anno').value;
+})();
+</script>

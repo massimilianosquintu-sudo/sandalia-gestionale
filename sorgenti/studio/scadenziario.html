@@ -1,0 +1,349 @@
+<!--@app scad-->
+<!--@titolo Scadenziario adempimenti-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Adempimenti dello Studio</p><h1>Scadenziario</h1>
+        <p class="lead">Il calendario fiscale applicato a ogni cliente dell’anagrafica, con lo stato di lavorazione. Si aggiungono le scadenze dei moduli dello Studio (avvisi bonari, deleghe, invii, depositi, protocollo) e le tue scadenze personalizzate.</p></div>
+      <div class="row no-print"><button class="btn" id="b-csv">Esporta Excel</button><button class="btn" id="b-ics" title="File di calendario per Outlook, Google Calendar o il telefono">Esporta calendario</button></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="agenda">Agenda<span class="c" id="c-agenda"></span></button><button data-tab="cliente">Per cliente</button><button data-tab="mese">Calendario</button><button data-tab="pers">Personalizzate<span class="c" id="c-pers"></span></button><button data-tab="regole">Regole</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="kpis" id="kpi"></div>
+
+  <section data-pane="agenda" class="card">
+    <div class="tools">
+      <div class="seg" id="f-per" role="group" aria-label="Periodo"></div>
+      <div id="f-cli"></div>
+      <div class="seg" id="f-st" role="group" aria-label="Stato"></div>
+      <input class="srch" id="f-q" type="search" placeholder="Cerca adempimento">
+    </div>
+    <div id="agenda"></div>
+  </section>
+
+  <section data-pane="cliente" hidden>
+    <div class="card">
+      <div class="row sp"><div id="pc-cli"></div><div class="row"><label class="small muted">Anno <select id="pc-anno"></select></label></div></div>
+      <div id="pc-prof"></div>
+    </div>
+    <div class="card"><div class="row sp"><h2 id="pc-tit">Adempimenti dell’anno</h2><span class="note" id="pc-sum"></span></div><div id="pc-lista"></div></div>
+  </section>
+
+  <section data-pane="mese" class="card" hidden>
+    <div class="row sp"><div class="row"><button class="btn sm" id="m-prev">‹</button><h2 id="m-tit" style="min-width:180px;text-align:center"></h2><button class="btn sm" id="m-next">›</button><button class="btn sm ghost" id="m-oggi">Oggi</button></div><div id="m-cli"></div></div>
+    <div id="mese"></div>
+  </section>
+
+  <section data-pane="pers" class="card" hidden>
+    <div class="row sp"><div><h2>Scadenze personalizzate</h2><p class="sub">Promemoria dello Studio o di un singolo cliente: rate di rottamazione, rinnovi, consegne, appuntamenti. Possono ripetersi ogni mese, trimestre o anno.</p></div><button class="btn pri" id="p-nuova">Nuova scadenza</button></div>
+    <div id="pers"></div>
+  </section>
+
+  <section data-pane="regole" class="card" hidden>
+    <h2>Come si applicano le scadenze</h2>
+    <div id="regole"></div>
+  </section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, fmt, oggi, itDate, addDays, addMonths, proroga, quando, giorni, giornoSett, MESI, cap, coll, Clienti, nomeCli, selCliente, dialogo, conferma, leggi, scrivi, opz, toast, csv, scarica, pad } = SL;
+await SL.avvia();
+const C_STATI = coll('stati'), C_PERS = coll('personali'), C_PROF = coll('profili');
+let STATI = new Map(), PERS = [], PROF = new Map(), EST = [];
+const STATO = { da: ['Da fare', ''], corso: ['In lavorazione', 'warn'], fatto: ['Fatto', 'ok'], nd: ['Non dovuto', ''] };
+const OPERATORI = ['Massimiliano', 'Tonella'];
+
+/* ---------------- profilo del cliente: da anagrafica + indicazioni dello Studio ---------------- */
+const FLAG = [
+  ['dip', 'Ha dipendenti o collaboratori (ritenute e contributi mensili, CU, 770)'],
+  ['rit', 'Paga compensi con ritenuta a professionisti o agenti (1040, 1038)'],
+  ['intra', 'Presenta gli elenchi Intrastat'],
+  ['ivs', 'Iscritto INPS artigiani o commercianti (contributi fissi)'],
+  ['imu', 'Possiede immobili soggetti a IMU'],
+  ['bollo', 'Emette fatture elettroniche con imposta di bollo'],
+  ['vidim', 'Tassa annuale di vidimazione dei libri sociali'],
+  ['b180', 'Approvazione del bilancio entro 180 giorni'],
+  ['cupe', 'Distribuisce utili (certificazione CUPE)'],
+  ['ets', 'Ente del Terzo settore iscritto al RUNTS'],
+  ['p730', 'Presenta il 730 tramite lo Studio']
+];
+function profilo(c) {
+  const st = PROF.get(c.id) || {}, piva = !!String(c.piva || '').trim(), reg = c.regime || '';
+  const base = { dip: false, rit: false, intra: false, ivs: false, imu: false, bollo: piva && reg !== 'nessuna', vidim: c.tipo === 'SC' && c.forma !== 'COOP', b180: false, cupe: false, ets: c.tipo === 'ENC' && ['APS', 'ODV', 'ETS'].includes(c.forma), p730: c.tipo === 'PF' && !piva };
+  const p = { ...base }; for (const [k] of FLAG) if (typeof st[k] === 'boolean') p[k] = st[k];
+  p.piva = piva; p.iva = piva && c.periodicita !== 'E' && reg !== 'forfettaria'; p.per = p.iva ? (c.periodicita === 'T' ? 'T' : c.periodicita === 'M' ? 'M' : '') : '';
+  p.intraPer = st.intraPer || 'M'; p.tipo = c.tipo; p.reg = reg; p.cciaa = c.tipo === 'SC' || c.tipo === 'SP' || (c.tipo === 'PF' && piva && reg !== 'nessuna');
+  p.redditi = true; p.irap = c.tipo !== 'PF' || (piva && reg === 'ordinaria'); p.forf = reg === 'forfettaria';
+  return p;
+}
+
+/* ---------------- calendario dell'anno ---------------- */
+const g16 = (y, m) => m === 8 ? `${y}-08-20` : `${y}-${pad(m)}-16`;
+function calendario(Y) {
+  const E = [], add = (id, data, tit, desc, applica, gruppo) => E.push({ id: `${Y}-${id}`, data: proroga(data), orig: data, tit, desc, applica, gruppo });
+  const mese = m => MESI[(m + 11) % 12];
+  for (let m = 1; m <= 12; m++) {
+    add(`f24-${pad(m)}`, g16(Y, m), `Versamenti unificati F24 – ${cap(mese(m - 1))} ${m === 1 ? Y - 1 : Y}`, 'IVA mensile, ritenute operate nel mese precedente, contributi dei dipendenti. In agosto la scadenza slitta al 20.', p => p.per === 'M' || p.dip || p.rit, 'Versamenti');
+    add(`intra-m-${pad(m)}`, `${Y}-${pad(m)}-25`, `Intrastat mensili – ${cap(mese(m - 1))}`, 'Elenchi riepilogativi delle cessioni e degli acquisti intracomunitari del mese precedente.', p => p.intra && p.intraPer === 'M', 'IVA');
+  }
+  [[2, 'IV', Y - 1], [5, 'I', Y], [8, 'II', Y], [11, 'III', Y]].forEach(([m, t, y], i) => {
+    if (i) add(`ivat-${t}`, g16(Y, m), `IVA trimestrale – ${t} trimestre ${y}`, 'Versamento dell’IVA del trimestre (codici 6031, 6032, 6033) con gli interessi dell’1%.', p => p.per === 'T', 'Versamenti');
+    add(`ivs-${t}`, g16(Y, m), `INPS artigiani e commercianti – ${i ? `${i}ª` : '4ª'} rata fissi ${y}`, 'Contributi fissi sul minimale (modello F24, sezione INPS).', p => p.ivs, 'Versamenti');
+  });
+  [[1, 'IV', Y - 1], [4, 'I', Y], [7, 'II', Y], [10, 'III', Y]].forEach(([m, t, y]) => add(`intra-t-${t}`, `${Y}-${pad(m)}-25`, `Intrastat trimestrali – ${t} trimestre ${y}`, 'Elenchi riepilogativi trimestrali.', p => p.intra && p.intraPer === 'T', 'IVA'));
+  const fineFeb = SL.fineMese(Y, 2);
+  [[fineFeb, 'IV', Y - 1], [`${Y}-05-31`, 'I', Y], [`${Y}-09-30`, 'II', Y], [`${Y}-11-30`, 'III', Y]].forEach(([d, t, y]) => {
+    add(`lipe-${t}`, d, `LIPE – ${t} trimestre ${y}`, 'Comunicazione delle liquidazioni periodiche IVA.', p => p.per === 'M' || p.per === 'T', 'IVA');
+    add(`bollo-${t}`, d, `Imposta di bollo sulle fatture elettroniche – ${t} trimestre ${y}`, 'Codici 2521-2524. Se il bollo del I trimestre non supera 5.000 € si può versare con il II.', p => p.bollo, 'Versamenti');
+  });
+  add('saldoiva', `${Y}-03-16`, `Saldo IVA ${Y - 1}`, 'Versamento del saldo della dichiarazione IVA (codice 6099), anche rateizzabile o differibile con le imposte sui redditi con la maggiorazione dello 0,40% al mese.', p => p.iva, 'IVA');
+  add('cu', `${Y}-03-16`, `CU ${Y}: consegna ai percipienti e invio di dipendenti e occasionali`, 'Consegna di tutte le CU; invio telematico delle CU di lavoro dipendente, assimilato, autonomo occasionale e redditi diversi.', p => p.dip || p.rit, 'Sostituti');
+  add('vidim', `${Y}-03-16`, `Tassa annuale di vidimazione dei libri sociali ${Y}`, 'Codice 7085: 309,87 € (516,46 € se il capitale al 1° gennaio supera 516.456,90 €).', p => p.vidim, 'Società');
+  add('cupe', `${Y}-03-16`, `Certificazione degli utili corrisposti (CUPE) ${Y - 1}`, 'Consegna ai soci della certificazione degli utili e dei proventi.', p => p.cupe, 'Società');
+  add('cuaut', `${Y}-04-30`, `CU ${Y}: invio delle certificazioni di lavoro autonomo abituale e provvigioni`, 'Invio telematico delle CU con soli redditi di lavoro autonomo abituale e provvigioni.', p => p.rit, 'Sostituti');
+  add('div', `${Y}-04-30`, `Dichiarazione IVA ${Y}`, 'Invio della dichiarazione IVA annuale relativa al ' + (Y - 1) + ' (dal 1° febbraio).', p => p.iva, 'IVA');
+  add('bil120', `${Y}-04-30`, `Approvazione del bilancio ${Y - 1} (120 giorni)`, 'Assemblea dei soci per l’approvazione del bilancio d’esercizio.', p => p.tipo === 'SC' && !p.b180, 'Società');
+  add('dep120', `${Y}-05-30`, `Deposito del bilancio ${Y - 1} al Registro delle imprese`, 'Entro 30 giorni dall’approvazione: la data vale per l’approvazione al 30 aprile.', p => p.tipo === 'SC' && !p.b180, 'Società');
+  add('bil180', `${Y}-06-29`, `Approvazione del bilancio ${Y - 1} (180 giorni)`, 'Termine lungo, se previsto dallo statuto e motivato dagli amministratori.', p => p.tipo === 'SC' && p.b180, 'Società');
+  add('dep180', `${Y}-07-29`, `Deposito del bilancio ${Y - 1} (approvazione a 180 giorni)`, 'Entro 30 giorni dall’approvazione.', p => p.tipo === 'SC' && p.b180, 'Società');
+  add('imu1', `${Y}-06-16`, `IMU – acconto ${Y}`, 'Prima rata dell’imposta municipale.', p => p.imu, 'Versamenti');
+  add('imudich', `${Y}-06-30`, `Dichiarazione IMU ${Y - 1}`, 'Solo se ci sono variazioni non conoscibili dal Comune.', p => p.imu, 'Dichiarazioni');
+  add('saldo', `${Y}-06-30`, `Saldo ${Y - 1} e primo acconto ${Y} delle imposte sui redditi e IRAP`, 'Con il diritto camerale annuale e, per i soggetti ISA e i forfettari, le stesse date. Con la maggiorazione dello 0,40% entro il 30 luglio.', p => p.redditi, 'Versamenti');
+  add('saldo04', `${Y}-07-30`, `Saldo e primo acconto con la maggiorazione dello 0,40%`, 'Versamento differito di 30 giorni.', p => p.redditi, 'Versamenti');
+  add('camerale', `${Y}-06-30`, `Diritto annuale CCIAA ${Y}`, 'Codice 3850, con le stesse scadenze del saldo delle imposte.', p => p.cciaa, 'Versamenti');
+  add('runts', `${Y}-06-30`, `Deposito del bilancio ${Y - 1} al RUNTS`, 'Rendiconto o bilancio dell’ente del Terzo settore.', p => p.ets, 'Dichiarazioni');
+  add('730', `${Y}-09-30`, `Modello 730/${Y}`, 'Invio del 730 ordinario o precompilato.', p => p.p730, 'Dichiarazioni');
+  add('redditi', `${Y}-10-31`, `Dichiarazioni Redditi e IRAP ${Y}`, 'Invio telematico dei modelli Redditi e IRAP relativi al ' + (Y - 1) + '.', p => !p.p730, 'Dichiarazioni');
+  add('770', `${Y}-10-31`, `Modello 770/${Y}`, 'Dichiarazione dei sostituti d’imposta e invio delle CU con redditi esenti o non dichiarabili nella precompilata.', p => p.dip || p.rit, 'Sostituti');
+  add('acc2', `${Y}-11-30`, `Secondo o unico acconto ${Y} delle imposte sui redditi e IRAP`, 'Acconto IRPEF/IRES, IRAP, cedolare secca, contributi IVS sul reddito eccedente il minimale.', p => p.redditi, 'Versamenti');
+  add('imu2', `${Y}-12-16`, `IMU – saldo ${Y}`, 'Seconda rata dell’imposta municipale.', p => p.imu, 'Versamenti');
+  add('acciva', `${Y}-12-27`, `Acconto IVA ${Y}`, 'Codici 6013 (mensili) e 6035 (trimestrali).', p => p.per === 'M' || p.per === 'T', 'IVA');
+  return E.sort((a, b) => a.data.localeCompare(b.data));
+}
+/* scadenze personalizzate espanse nell'anno */
+function personali(Y) {
+  const out = [];
+  for (const x of PERS) {
+    if (!x.data) continue;
+    const passo = { mensile: 1, trimestrale: 3, semestrale: 6, annuale: 12 }[x.ric] || 0;
+    let d = x.data, n = 0;
+    while (d.slice(0, 4) <= String(Y) && n < 400) {
+      if (d.slice(0, 4) === String(Y) && (!x.fino || d <= x.fino)) out.push({ id: `p-${x.id}-${d}`, data: x.festivi ? proroga(d) : d, orig: d, tit: x.titolo, desc: x.nota || '', cliente: x.clienteId || '', personale: x.id, gruppo: 'Personali' });
+      if (!passo) break; d = addMonths(x.data, passo * ++n);
+    }
+  }
+  return out;
+}
+/* scadenze dagli altri moduli dello Studio: documenti con un elenco «scad» */
+const FONTI = [['ade', 'atti', 'Controlli AdE'], ['ade', 'compliance', 'Controlli AdE'], ['tel', 'deleghe', 'Deleghe'], ['tel', 'invii', 'Invii telematici'], ['dep', 'pratiche', 'Deposito CCIAA'], ['prot', 'registro', 'Protocollo'], ['cu', 'versamenti', 'CU e 770']];
+async function caricaEsterne() {
+  const out = [];
+  for (const [app, c, nome] of FONTI) {
+    let L = []; try { L = await coll(c, app).lista(); } catch (e) { continue; }
+    for (const d of L) for (const [i, s] of (d.scad || []).entries()) if (s && s.data) out.push({ id: `x-${app}-${c}-${d.id}-${i}`, data: s.data, tit: s.titolo || nome, desc: s.nota || '', cliente: d.clienteId || '', fonte: nome, app, fatto: !!s.fatto, gruppo: nome });
+  }
+  EST = out;
+}
+function eventiAnno(Y) {
+  const ev = calendario(Y).map(e => ({ ...e, cli: Clienti.tutti().filter(c => c.stato !== 'cessata').filter(c => { try { return e.applica(profilo(c)); } catch (x) { return false; } }) }));
+  for (const e of personali(Y).concat(EST.filter(x => x.data.slice(0, 4) === String(Y)))) { const c = e.cliente ? Clienti.byId(e.cliente) : null; ev.push({ ...e, cli: c ? [c] : [], studio: !e.cliente }); }
+  return ev.filter(e => e.cli.length || e.studio).sort((a, b) => a.data.localeCompare(b.data) || a.tit.localeCompare(b.tit));
+}
+const chiave = (e, cid) => `${e.id}|${cid || 'studio'}`;
+const statoDi = (e, cid) => { if (e.fatto) return { stato: 'fatto' }; return STATI.get(chiave(e, cid)) || { stato: 'da' }; };
+const fatti = e => { const ids = e.cli.length ? e.cli.map(c => c.id) : ['']; return ids.filter(id => ['fatto', 'nd'].includes(statoDi(e, id).stato)).length; };
+const totale = e => e.cli.length || 1;
+
+/* ---------------- KPI ---------------- */
+let EVC = null;
+function eventi() { if (!EVC) { const y = +oggi().slice(0, 4); EVC = eventiAnno(y - 1).concat(eventiAnno(y), eventiAnno(y + 1)); } return EVC; }
+function kpi() {
+  const t = oggi(), E = eventi();
+  const aperte = e => fatti(e) < totale(e);
+  const scadute = E.filter(e => e.data < t && e.data >= addDays(t, -120) && aperte(e));
+  const sett = E.filter(e => e.data >= t && e.data <= addDays(t, 7) && aperte(e));
+  const mese = E.filter(e => e.data >= t && e.data <= addDays(t, 30));
+  const mf = mese.reduce((s, e) => s + fatti(e), 0), mt = mese.reduce((s, e) => s + totale(e), 0);
+  $('#kpi').innerHTML = `<button class="kpi ${scadute.length ? 'err' : 'ok'}" data-per="scadute"><span class="l">Scadute da completare</span><span class="v">${scadute.length}</span><span class="s">negli ultimi 4 mesi</span></button>
+    <button class="kpi ${sett.length ? 'warn' : ''}" data-per="7"><span class="l">Entro 7 giorni</span><span class="v">${sett.length}</span><span class="s">adempimenti aperti</span></button>
+    <button class="kpi" data-per="30"><span class="l">Prossimi 30 giorni</span><span class="v">${mese.length}</span><span class="s">${mt ? Math.round(mf / mt * 100) : 0}% delle posizioni completate</span></button>
+    <div class="kpi"><span class="l">Clienti seguiti</span><span class="v">${Clienti.tutti().filter(c => c.stato !== 'cessata').length}</span><span class="s">dall’anagrafica dello Studio</span></div>`;
+  $('#c-agenda').textContent = scadute.length + sett.length || ''; $('#c-agenda').className = 'c' + (scadute.length ? ' hot' : '');
+  $('#c-pers').textContent = PERS.length || '';
+}
+$('#kpi').addEventListener('click', e => { const b = e.target.closest('[data-per]'); if (!b) return; PER = b.dataset.per; T.mostra('agenda'); disegnaAgenda(); });
+
+/* ---------------- agenda ---------------- */
+let PER = '30', ST = 'aperte';
+const APERTO = new Map();
+document.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.ev) APERTO.set(d.dataset.ev, d.open); }, true);
+const PERIODI = [['scadute', 'Scadute'], ['7', '7 giorni'], ['30', '30 giorni'], ['90', '90 giorni'], ['anno', 'Anno in corso'], ['prossimo', 'Anno prossimo']];
+const fCli = selCliente($('#f-cli'), { tutti: 'Tutti i clienti', onChange: () => disegnaAgenda() });
+function filtraPeriodo(E) {
+  const t = oggi(), y = t.slice(0, 4);
+  return E.filter(e => PER === 'scadute' ? e.data < t && e.data >= addDays(t, -365) && fatti(e) < totale(e) : PER === 'anno' ? e.data.slice(0, 4) === y : PER === 'prossimo' ? e.data.slice(0, 4) === String(+y + 1) : e.data >= t && e.data <= addDays(t, +PER));
+}
+function righeCli(e, filtroCli) {
+  const L = e.cli.length ? e.cli : [null];
+  return L.filter(c => !filtroCli || (c && c.id === filtroCli)).map(c => {
+    const cid = c ? c.id : '', s = statoDi(e, cid);
+    if (ST === 'aperte' && ['fatto', 'nd'].includes(s.stato)) return '';
+    if (ST === 'fatte' && !['fatto', 'nd'].includes(s.stato)) return '';
+    return `<tr><td>${c ? `<b>${esc(nomeCli(c))}</b><div class="small muted mono">${esc(c.cf || '')}</div>` : '<b>Studio</b>'}</td>
+      <td>${e.fatto ? '<span class="pill ok">Fatto nel modulo</span>' : `<select data-st="${esc(chiave(e, cid))}" aria-label="Stato">${opz(Object.entries(STATO).map(([k, v]) => [k, v[0]]), s.stato)}</select>`}</td>
+      <td><select data-op="${esc(chiave(e, cid))}" aria-label="Operatore"><option value="">—</option>${opz(OPERATORI, s.op)}</select></td>
+      <td style="min-width:200px"><input data-no="${esc(chiave(e, cid))}" value="${esc(s.nota || '')}" placeholder="Nota" aria-label="Nota"></td>
+      <td class="small muted nowrap">${s.data ? itDate(s.data) : ''}</td></tr>`;
+  }).join('');
+}
+function disegnaAgenda() {
+  $('#f-per').innerHTML = PERIODI.map(([k, t]) => `<button data-p="${k}" aria-pressed="${PER === k}">${t}</button>`).join('');
+  $('#f-st').innerHTML = [['aperte', 'Da completare'], ['tutte', 'Tutte'], ['fatte', 'Completate']].map(([k, t]) => `<button data-s="${k}" aria-pressed="${ST === k}">${t}</button>`).join('');
+  const q = $('#f-q').value.trim().toLowerCase(), fc = fCli.value;
+  let E = filtraPeriodo(eventi()).filter(e => (!q || (e.tit + ' ' + e.desc).toLowerCase().includes(q)) && (!fc || e.cli.some(c => c.id === fc)));
+  const blocchi = E.map(e => ({ e, righe: righeCli(e, fc) })).filter(x => x.righe);
+  if (!blocchi.length) { $('#agenda').innerHTML = `<div class="empty">Nessuna scadenza ${ST === 'aperte' ? 'da completare ' : ''}nel periodo scelto.</div>`; kpi(); return; }
+  let mese = '';
+  $('#agenda').innerHTML = blocchi.map(({ e, righe }) => {
+    const m = e.data.slice(0, 7), h = m !== mese ? `<h3 style="margin:14px 0 6px">${cap(MESI[+m.slice(5) - 1])} ${m.slice(0, 4)}</h3>` : ''; mese = m;
+    const n = giorni(oggi(), e.data), f = fatti(e), t = totale(e), cls = f >= t ? 'ok' : n < 0 ? 'err' : n <= 7 ? 'warn' : '';
+    const ap = APERTO.has(e.id) ? APERTO.get(e.id) : (n >= 0 && n <= 7 && f < t);
+    return `${h}<details class="card flat" style="margin-bottom:8px" data-ev="${esc(e.id)}" ${ap ? 'open' : ''}><summary style="display:flex;gap:12px;align-items:flex-start;cursor:pointer;list-style:none">
+      <span style="min-width:92px"><b class="mono">${itDate(e.data)}</b><div class="small muted">${giornoSett(e.data)} · ${quando(e.data)}</div></span>
+      <span class="grow"><b>${esc(e.tit)}</b>${e.orig && e.orig !== e.data ? ` <span class="pill" title="Termine ordinario ${itDate(e.orig)} spostato al primo giorno lavorativo">prorogata</span>` : ''}${e.fonte ? ` <span class="pill acc">${esc(e.fonte)}</span>` : ''}${e.personale ? ' <span class="pill acc">personale</span>' : ''}<div class="small muted">${esc(e.desc)}</div></span>
+      <span class="pill ${cls}" title="Posizioni completate">${f}/${t}</span></summary>
+      <div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>Cliente</th><th>Stato</th><th>Operatore</th><th>Nota</th><th>Aggiornato</th></tr></thead><tbody>${righe}</tbody></table></div>
+      ${t > 1 ? `<div class="row" style="margin-top:8px"><button class="btn sm" data-tutti="${esc(e.id)}">Segna tutti come fatti</button></div>` : ''}</details>`;
+  }).join('');
+  kpi();
+}
+$('#f-per').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) { PER = b.dataset.p; disegnaAgenda(); } });
+$('#f-st').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) { ST = b.dataset.s; disegnaAgenda(); } });
+$('#f-q').addEventListener('input', () => disegnaAgenda());
+
+/* salvataggio degli stati (agenda e scheda cliente) */
+async function salvaStato(k, patch) {
+  const v = { ...(STATI.get(k) || { stato: 'da' }), ...patch, data: oggi() };
+  STATI.set(k, v); EVC = null;
+  try { await C_STATI.salva({ id: k.replace(/[^\w\-|.]/g, '_'), k, ...v }); } catch (e) { toast('Salvataggio non riuscito: ' + (e.message || e)); }
+}
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.dataset.st) { await salvaStato(t.dataset.st, { stato: t.value }); kpi(); }
+  else if (t.dataset.op !== undefined && t.dataset.op) await salvaStato(t.dataset.op, { op: t.value });
+  else if (t.dataset.no) await salvaStato(t.dataset.no, { nota: t.value.trim() });
+});
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-tutti]'); if (!b) return;
+  const ev = eventi().find(x => x.id === b.dataset.tutti); if (!ev) return;
+  for (const c of ev.cli) if (!['fatto', 'nd'].includes(statoDi(ev, c.id).stato)) await salvaStato(chiave(ev, c.id), { stato: 'fatto' });
+  disegnaAgenda(); toast('Adempimento completato per tutti i clienti.');
+});
+
+/* ---------------- per cliente ---------------- */
+const pcCli = selCliente($('#pc-cli'), { etichetta: 'Cliente', onChange: () => disegnaCliente() });
+const yy = +oggi().slice(0, 4);
+$('#pc-anno').innerHTML = opz([yy - 1, yy, yy + 1], yy);
+$('#pc-anno').addEventListener('change', () => disegnaCliente());
+function disegnaCliente() {
+  const c = pcCli.cliente();
+  if (!c) { $('#pc-prof').innerHTML = '<div class="empty">Seleziona un cliente.</div>'; $('#pc-lista').innerHTML = ''; return; }
+  const p = profilo(c), st = PROF.get(c.id) || {};
+  $('#pc-prof').innerHTML = `<p class="note">Dall’anagrafica: <b>${esc(SL.TIPI[c.tipo] || '')}</b> · contabilità ${esc(c.regime || 'da indicare')} · IVA ${p.per === 'M' ? 'mensile' : p.per === 'T' ? 'trimestrale' : p.iva ? '<span class="pill warn">periodicità da indicare</span>' : 'non dovuta'}. Le voci qui sotto completano il profilo e decidono quali scadenze si applicano.</p>
+    <div class="fg" style="margin-top:8px">${FLAG.map(([k, t]) => `<label class="fld chk"><input type="checkbox" data-fl="${k}" ${p[k] ? 'checked' : ''}> ${esc(t)}${typeof st[k] === 'boolean' ? '' : ' <span class="small muted">(automatico)</span>'}</label>`).join('')}
+    <label class="fld">Periodicità Intrastat<select data-fl="intraPer">${opz([['M', 'Mensile'], ['T', 'Trimestrale']], p.intraPer)}</select></label></div>`;
+  const Y = +$('#pc-anno').value, E = eventiAnno(Y).filter(e => e.cli.some(x => x.id === c.id));
+  $('#pc-tit').textContent = `Adempimenti ${Y} di ${nomeCli(c)}`;
+  const n = E.filter(e => ['fatto', 'nd'].includes(statoDi(e, c.id).stato)).length;
+  $('#pc-sum').textContent = `${E.length} scadenze · ${n} completate`;
+  $('#pc-lista').innerHTML = E.length ? `<div class="tw"><table class="t"><thead><tr><th>Data</th><th>Adempimento</th><th>Stato</th><th>Operatore</th><th>Nota</th></tr></thead><tbody>${E.map(e => { const s = statoDi(e, c.id), k = chiave(e, c.id); return `<tr class="${['fatto', 'nd'].includes(s.stato) ? 'off' : ''}"><td class="nowrap"><b class="mono">${itDate(e.data)}</b><div class="small muted">${quando(e.data)}</div></td><td><b>${esc(e.tit)}</b><div class="small muted">${esc(e.desc)}</div></td>
+    <td>${e.fatto ? '<span class="pill ok">Fatto</span>' : `<select data-st="${esc(k)}">${opz(Object.entries(STATO).map(([a, b]) => [a, b[0]]), s.stato)}</select>`}</td><td><select data-op="${esc(k)}"><option value="">—</option>${opz(OPERATORI, s.op)}</select></td><td style="min-width:180px"><input data-no="${esc(k)}" value="${esc(s.nota || '')}"></td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Nessuna scadenza per questo cliente nell’anno.</div>';
+}
+$('#pc-prof').addEventListener('change', async e => {
+  const t = e.target.closest('[data-fl]'); const c = pcCli.cliente(); if (!t || !c) return;
+  const st = { ...(PROF.get(c.id) || {}), [t.dataset.fl]: t.type === 'checkbox' ? t.checked : t.value };
+  PROF.set(c.id, st); EVC = null;
+  try { await C_PROF.salva({ id: c.id, ...st }); } catch (x) { toast('Salvataggio non riuscito.'); }
+  disegnaCliente();
+});
+
+/* ---------------- calendario mensile ---------------- */
+let MM = oggi().slice(0, 7);
+const mCli = selCliente($('#m-cli'), { tutti: 'Tutti i clienti', onChange: () => disegnaMese() });
+function disegnaMese() {
+  const [y, m] = MM.split('-').map(Number), primo = new Date(y, m - 1, 1), off = (primo.getDay() + 6) % 7, ult = new Date(y, m, 0).getDate();
+  $('#m-tit').textContent = `${cap(MESI[m - 1])} ${y}`;
+  const fc = mCli.value, E = eventi().filter(e => e.data.slice(0, 7) === MM && (!fc || e.cli.some(c => c.id === fc)));
+  let h = '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px">' + ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'].map(d => `<div class="small muted b" style="text-align:center">${d}</div>`).join('');
+  for (let i = 0; i < off; i++) h += '<div></div>';
+  for (let d = 1; d <= ult; d++) {
+    const s = `${y}-${pad(m)}-${pad(d)}`, L = E.filter(e => e.data === s), fest = !SL.lavorativo(s), oggiS = s === oggi();
+    h += `<div style="min-height:86px;border:1px solid var(--line);border-radius:8px;padding:5px 6px;background:${fest ? 'var(--soft)' : 'var(--panel)'};${oggiS ? 'outline:2px solid var(--acc)' : ''}"><div class="small b">${d}</div>${L.slice(0, 4).map(e => { const f = fatti(e), t = totale(e); return `<div class="small" title="${esc(e.tit)}" style="margin-top:3px;padding:2px 4px;border-radius:4px;background:${f >= t ? 'var(--ok-soft)' : 'var(--acc-soft)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.tit)}</div>`; }).join('')}${L.length > 4 ? `<div class="small muted">+${L.length - 4} altre</div>` : ''}</div>`;
+  }
+  $('#mese').innerHTML = h + '</div>';
+}
+$('#m-prev').onclick = () => { MM = addMonths(MM + '-01', -1).slice(0, 7); disegnaMese(); };
+$('#m-next').onclick = () => { MM = addMonths(MM + '-01', 1).slice(0, 7); disegnaMese(); };
+$('#m-oggi').onclick = () => { MM = oggi().slice(0, 7); disegnaMese(); };
+
+/* ---------------- personalizzate ---------------- */
+function disegnaPers() {
+  $('#pers').innerHTML = PERS.length ? `<div class="tw"><table class="t"><thead><tr><th>Prima data</th><th>Scadenza</th><th>Cliente</th><th>Ripetizione</th><th></th></tr></thead><tbody>${PERS.slice().sort((a, b) => a.data.localeCompare(b.data)).map(x => `<tr class="click" data-pe="${esc(x.id)}"><td class="mono nowrap">${itDate(x.data)}</td><td><b>${esc(x.titolo)}</b><div class="small muted">${esc(x.nota || '')}</div></td><td>${esc(x.clienteId ? nomeCli(Clienti.byId(x.clienteId)) : 'Studio')}</td><td>${esc(x.ric ? cap(x.ric) + (x.fino ? ' fino al ' + itDate(x.fino) : '') : 'Una volta')}</td><td class="act"><button class="btn sm">Modifica</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nessuna scadenza personalizzata.</div>';
+}
+function editPers(x) {
+  x = x || { data: oggi(), ric: '', festivi: true };
+  const d = dialogo({ titolo: x.id ? 'Scadenza personalizzata' : 'Nuova scadenza personalizzata', html: `<div class="fg">
+    <label class="fld wa">Descrizione<input data-k="titolo" required></label>
+    <label class="fld">Data<input type="date" data-k="data"></label>
+    <label class="fld">Si ripete<select data-k="ric">${opz([['', 'Una volta'], ['mensile', 'Ogni mese'], ['trimestrale', 'Ogni trimestre'], ['semestrale', 'Ogni semestre'], ['annuale', 'Ogni anno']], x.ric)}</select></label>
+    <label class="fld">Fino al<input type="date" data-k="fino"></label>
+    <label class="fld w2"><span>Cliente</span><select data-k="clienteId"><option value="">Studio (nessun cliente)</option>${Clienti.tutti().map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}</option>`).join('')}</select></label>
+    <label class="fld chk"><input type="checkbox" data-k="festivi"> Sposta al primo giorno lavorativo</label>
+    <label class="fld wa">Nota<textarea data-k="nota"></textarea></label></div>`,
+    pulsanti: [...(x.id ? [{ id: 'del', t: 'Elimina', cls: 'danger' }] : []), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, x);
+  d.on('ok', async () => { const v = leggi(d.el); if (!v.titolo || !v.data) { d.msg('Indica descrizione e data.', 'err'); return; } await C_PERS.salva({ ...x, ...v }); d.chiudi(); toast('Scadenza salvata.'); });
+  d.on('del', async () => { if (await conferma('Eliminare la scadenza personalizzata?', { si: 'Elimina', pericolo: true })) { await C_PERS.elimina(x.id); d.chiudi(); } });
+}
+$('#p-nuova').onclick = () => editPers();
+$('#pers').addEventListener('click', e => { const r = e.target.closest('[data-pe]'); if (r) editPers(PERS.find(x => x.id === r.dataset.pe)); });
+
+/* ---------------- regole ---------------- */
+function disegnaRegole() {
+  const E = calendario(+oggi().slice(0, 4));
+  const gr = {}; E.forEach(e => (gr[e.gruppo] = gr[e.gruppo] || []).push(e));
+  $('#regole').innerHTML = `<p class="note">Le scadenze che cadono di sabato, domenica o in un giorno festivo slittano al primo giorno lavorativo; i versamenti dal 1° al 20 agosto si eseguono entro il 20 agosto. Il calendario segue le norme in vigore: proroghe e novità della legge di bilancio vanno verificate quando vengono pubblicate.</p>` +
+    Object.entries(gr).map(([g, L]) => `<h3 style="margin-top:12px">${esc(g)}</h3><div class="tw"><table class="t"><tbody>${L.filter((e, i, a) => a.findIndex(x => x.tit.replace(/ – .*/, '') === e.tit.replace(/ – .*/, '')) === i).map(e => `<tr><td style="width:40%"><b>${esc(e.tit.replace(/ – .*/, ''))}</b></td><td class="small">${esc(e.desc)}</td></tr>`).join('')}</tbody></table></div>`).join('');
+}
+
+/* ---------------- esportazioni ---------------- */
+$('#b-csv').onclick = () => {
+  const E = filtraPeriodo(eventi()), R = [];
+  for (const e of E) for (const c of (e.cli.length ? e.cli : [null])) { const s = statoDi(e, c ? c.id : ''); R.push([itDate(e.data), e.tit, c ? nomeCli(c) : 'Studio', c ? c.cf || '' : '', STATO[s.stato] ? STATO[s.stato][0] : s.stato, s.op || '', s.nota || '']); }
+  csv(`scadenziario_${oggi()}.csv`, ['Data', 'Adempimento', 'Cliente', 'Codice fiscale', 'Stato', 'Operatore', 'Nota'], R);
+};
+$('#b-ics').onclick = () => {
+  const E = filtraPeriodo(eventi()), s = x => String(x).replace(/[\\;,]/g, m => '\\' + m).replace(/\n/g, '\\n'), st = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Sandalia//Scadenziario//IT', 'CALSCALE:GREGORIAN'];
+  for (const e of E) { const d = e.data.replace(/-/g, ''); L.push('BEGIN:VEVENT', `UID:${e.id.replace(/[^\w-]/g, '')}@sandalia`, `DTSTAMP:${st}`, `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${addDays(e.data, 1).replace(/-/g, '')}`, `SUMMARY:${s(e.tit)}`, `DESCRIPTION:${s(e.desc + (e.cli.length ? '\nClienti: ' + e.cli.map(nomeCli).join(', ') : ''))}`, 'BEGIN:VALARM', 'TRIGGER:-P3D', 'ACTION:DISPLAY', `DESCRIPTION:${s(e.tit)}`, 'END:VALARM', 'END:VEVENT'); }
+  L.push('END:VCALENDAR');
+  scarica(`scadenziario_${oggi()}.ics`, L.join('\r\n'), 'text/calendar');
+};
+
+/* ---------------- avvio e aggiornamenti ---------------- */
+const T = SL.tabs($('#tabs'), t => { if (t === 'cliente') disegnaCliente(); else if (t === 'mese') disegnaMese(); else if (t === 'pers') disegnaPers(); else if (t === 'regole') disegnaRegole(); else disegnaAgenda(); });
+const ridisegna = () => { EVC = null; const t = T.attiva(); if (t === 'cliente') disegnaCliente(); else if (t === 'mese') disegnaMese(); else if (t === 'pers') disegnaPers(); else if (t === 'agenda') disegnaAgenda(); kpi(); };
+C_STATI.ascolta(L => { STATI = new Map(L.map(x => [x.k, x])); ridisegna(); });
+C_PERS.ascolta(L => { PERS = L; ridisegna(); });
+C_PROF.ascolta(L => { PROF = new Map(L.map(x => [x.id, x])); ridisegna(); });
+Clienti.onChange(ridisegna);
+await caricaEsterne(); ridisegna();
+setInterval(async () => { if (!document.hidden) { await caricaEsterne(); ridisegna(); } }, 60000);
+window.SL_SOGGETTO = () => { const t = T.attiva(); return t === 'cliente' ? nomeCli(pcCli.cliente()) : ''; };
+window.STUDIO_SCADENZE = (da, a) => eventi().filter(e => e.data >= da && e.data <= a).map(e => ({ data: e.data, tit: e.tit, n: totale(e), fatti: fatti(e) }));
+})();
+</script>

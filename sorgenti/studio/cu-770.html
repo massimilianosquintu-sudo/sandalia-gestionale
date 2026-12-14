@@ -1,0 +1,278 @@
+<!--@app cu-->
+<!--@titolo CU e 770-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Sostituti d’imposta</p><h1>CU e 770</h1>
+        <p class="lead">Per ogni cliente sostituto d’imposta: percipienti, compensi pagati con le ritenute, versamenti con il Modello F24, Certificazione Unica di lavoro autonomo, provvigioni e redditi diversi e prospetto del quadro ST del 770.</p></div>
+      <div class="row no-print"><div id="sost"></div><label class="small muted">Anno dei pagamenti <select id="anno"></select></label></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="comp">Compensi<span class="c" id="c-comp"></span></button><button data-tab="perc">Percipienti<span class="c" id="c-perc"></span></button><button data-tab="vers">Versamenti<span class="c" id="c-vers"></span></button><button data-tab="cu">Certificazioni Uniche</button><button data-tab="st">770 – quadro ST</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="kpis" id="kpi"></div>
+  <section data-pane="comp" class="card">
+    <div class="row sp"><div class="tools"><select id="f-perc" aria-label="Percipiente"></select><input class="srch" id="f-q" type="search" placeholder="Cerca"></div><div class="row"><button class="btn" id="b-csvc">Esporta Excel</button><button class="btn pri" id="b-comp">Nuovo compenso</button></div></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Pagato il</th><th>Percipiente</th><th>Documento</th><th>Causale</th><th class="num">Lordo</th><th class="num">Imponibile</th><th class="num">Ritenuta</th><th class="num">Netto pagato</th><th>Codice</th></tr></thead><tbody id="comp"></tbody></table></div>
+  </section>
+  <section data-pane="perc" class="card" hidden>
+    <div class="row sp"><h2>Percipienti</h2><div class="row"><button class="btn" id="b-impp">Importa da Excel (CSV)</button><button class="btn pri" id="b-perc">Nuovo percipiente</button></div></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Percipiente</th><th>Codice fiscale</th><th>Regime</th><th>Causale abituale</th><th class="num">Compensi nell’anno</th><th class="num">Ritenute</th></tr></thead><tbody id="perc"></tbody></table></div>
+  </section>
+  <section data-pane="vers" class="card" hidden>
+    <h2>Ritenute da versare</h2><p class="sub">Le ritenute operate in un mese si versano entro il 16 del mese successivo (in agosto entro il 20), con il mese di riferimento nel formato 00MM.</p>
+    <div class="tw"><table class="t"><thead><tr><th>Mese dei pagamenti</th><th>Codice</th><th class="num">Ritenute operate</th><th>Scadenza</th><th>Versato il</th><th class="num">Importo versato</th><th class="num">Interessi e sanzioni</th><th>Stato</th><th></th></tr></thead><tbody id="vers"></tbody></table></div>
+  </section>
+  <section data-pane="cu" class="card" hidden>
+    <div class="row sp"><div><h2 id="cu-tit">Certificazioni Uniche</h2><p class="sub">Certificazione lavoro autonomo, provvigioni e redditi diversi: una riga per causale e codice delle somme non soggette.</p></div><div class="row"><button class="btn" id="cu-csv">Esporta Excel</button><button class="btn" id="cu-tutte">Stampa tutte</button></div></div>
+    <div class="banner"><p>Le specifiche tecniche della CU 2027 si pubblicano a gennaio: il file telematico si aggiunge allora. Intanto le certificazioni si stampano e si esportano per il software di invio. Scadenze: consegna entro il 16 marzo; invio entro il 16 marzo per occasionali e redditi diversi, entro il 30 aprile per lavoro autonomo abituale e provvigioni.</p></div>
+    <div id="cu"></div>
+  </section>
+  <section data-pane="st" class="card" hidden>
+    <div class="row sp"><div><h2>Prospetto del quadro ST (sezione I – ritenute alla fonte)</h2><p class="sub">Dati dei versamenti per il Modello 770, un rigo per mese e codice tributo.</p></div><div class="row"><button class="btn" id="st-csv">Esporta Excel</button><button class="btn" id="st-stampa">Stampa</button></div></div>
+    <div id="st"></div>
+  </section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, fmt, eur, num, r2, oggi, itDate, pad, proroga, giorni, quando, MESI, cap, coll, Clienti, nomeCli, selCliente, dialogo, conferma, leggi, scrivi, opz, toast, csv, documento, word, cfOk } = SL;
+await SL.avvia();
+const C_PERC = coll('percipienti'), C_COMP = coll('compensi'), C_VERS = coll('versamenti');
+let PERC = [], COMP = [], VERS = new Map();
+const CAUSALI = {
+  A: 'Prestazioni di lavoro autonomo rientranti nell’esercizio di arte o professione abituale',
+  B: 'Utilizzazione economica di opere dell’ingegno da parte dell’autore',
+  M: 'Prestazioni di lavoro autonomo non esercitate abitualmente',
+  M1: 'Redditi derivanti dall’assunzione di obblighi di fare, non fare o permettere',
+  M2: 'Lavoro autonomo non abituale con obbligo di iscrizione alla Gestione separata',
+  Q: 'Provvigioni ad agente o rappresentante di commercio monomandatario',
+  R: 'Provvigioni ad agente o rappresentante di commercio plurimandatario',
+  S: 'Provvigioni al commissionario',
+  T: 'Provvigioni al mediatore',
+  U: 'Provvigioni per procacciamento d’affari',
+  V: 'Provvigioni per vendita a domicilio e porta a porta',
+  W: 'Corrispettivi di appalto erogati dal condominio (ritenuta del 4%)',
+  ZO: 'Titolo diverso dai precedenti'
+};
+const PROVV = ['Q', 'R', 'S', 'T', 'U', 'V'];
+const CODICI6 = [['', '—'], ['21', '21 · altri redditi non soggetti a ritenuta (es. regime dei minimi)'], ['22', '22 · redditi esenti o somme che non costituiscono reddito (es. spese anticipate)'], ['24', '24 · compensi a soggetti in regime forfetario'], ['25', '25 · indennità non soggette a ritenuta']];
+const REGIMI = { ord: 'Ordinario', forf: 'Forfetario', min: 'Minimi', nores: 'Non residente' };
+const codTributo = (caus, sost) => caus === 'W' ? (sost && sost.tipo === 'PF' ? '1019' : '1020') : PROVV.includes(caus) ? '1038' : '1040';
+const scadVers = (anno, mese) => { const y = mese === 12 ? anno + 1 : anno, m = mese === 12 ? 1 : mese + 1; return proroga(m === 8 ? `${y}-08-20` : `${y}-${pad(m)}-16`); };
+
+/* ---------------- sostituto e anno ---------------- */
+const SOST = selCliente($('#sost'), { etichetta: 'Sostituto', filtro: c => c.stato !== 'cessata', onChange: () => carica() });
+const yy = +oggi().slice(0, 4);
+$('#anno').innerHTML = opz([yy - 2, yy - 1, yy, yy + 1], yy); $('#anno').onchange = () => tutto();
+const ANNO = () => +$('#anno').value;
+const sost = () => SOST.cliente();
+const nomeP = p => p ? (p.tipo === 'PG' ? p.denominazione : [p.cognome, p.nome].filter(Boolean).join(' ')) || '(senza nome)' : '';
+const compAnno = () => COMP.filter(c => c.sostId === SOST.value && String(c.dataPag || '').slice(0, 4) === String(ANNO()));
+
+/* ---------------- calcolo del compenso ---------------- */
+function calcola(x, p) {
+  const lordo = num(x.lordo), spese = num(x.speseAnt), caus = x.causale || 'A', reg = p ? p.regime : 'ord';
+  let imp = lordo, nonSogg = spese, cod6 = x.cod6;
+  if (reg === 'forf' || reg === 'min') { nonSogg = lordo + spese; imp = 0; cod6 = cod6 || (reg === 'forf' ? '24' : '21'); }
+  else if (PROVV.includes(caus)) { const base = num(x.baseProvv || 50) / 100; imp = r2(lordo * base); nonSogg = r2(lordo - imp + spese); }
+  else if (spese && !cod6) cod6 = '22';
+  const aliq = x.aliq === '' || x.aliq == null ? (reg === 'forf' || reg === 'min' ? 0 : caus === 'W' ? 4 : PROVV.includes(caus) ? 23 : 20) : num(x.aliq);
+  const rit = x.ritOverride !== '' && x.ritOverride != null ? num(x.ritOverride) : r2(imp * aliq / 100);
+  const iva = num(x.iva), cassa = num(x.cassa), bollo = num(x.bollo);
+  return { p4: r2(lordo + spese), p7: r2(nonSogg), p8: r2(imp), aliq, rit: r2(rit), cod6: cod6 || '', netto: r2(lordo + spese + cassa + iva + bollo - rit) };
+}
+
+/* ---------------- KPI ---------------- */
+function kpi() {
+  const L = compAnno(), R = L.reduce((s, c) => s + num(c.rit), 0), V = versamenti(), da = V.filter(v => !v.vers || !v.vers.dataVers);
+  const scaduti = da.filter(v => v.scad < oggi());
+  $('#kpi').innerHTML = `<div class="kpi"><span class="l">Compensi pagati nel ${ANNO()}</span><span class="v">${L.length}</span><span class="s">${eur(L.reduce((s, c) => s + num(c.p4), 0))} lordi</span></div>
+    <div class="kpi"><span class="l">Ritenute operate</span><span class="v">${eur(R)}</span><span class="s">${new Set(L.map(c => c.percId)).size} percipienti</span></div>
+    <div class="kpi ${scaduti.length ? 'err' : da.length ? 'warn' : 'ok'}"><span class="l">Ritenute da versare</span><span class="v">${eur(da.reduce((s, v) => s + v.rit, 0))}</span><span class="s">${scaduti.length ? scaduti.length + ' scadenze superate' : da.length ? 'prossima ' + itDate(da[0].scad) : 'tutto versato'}</span></div>
+    <div class="kpi"><span class="l">Certificazioni da rilasciare</span><span class="v">${new Set(L.map(c => c.percId)).size}</span><span class="s">CU ${ANNO() + 1} entro il 16 marzo</span></div>`;
+  $('#c-comp').textContent = L.length || ''; $('#c-perc').textContent = PERC.filter(p => p.sostId === SOST.value).length || '';
+  $('#c-vers').textContent = scaduti.length || ''; $('#c-vers').className = 'c' + (scaduti.length ? ' hot' : '');
+}
+
+/* ---------------- compensi ---------------- */
+function disegnaComp() {
+  const PP = PERC.filter(p => p.sostId === SOST.value).sort((a, b) => nomeP(a).localeCompare(nomeP(b), 'it'));
+  const fp = $('#f-perc').value; $('#f-perc').innerHTML = '<option value="">Tutti i percipienti</option>' + PP.map(p => `<option value="${esc(p.id)}">${esc(nomeP(p))}</option>`).join(''); $('#f-perc').value = fp;
+  const q = $('#f-q').value.trim().toLowerCase();
+  const L = compAnno().filter(c => (!$('#f-perc').value || c.percId === $('#f-perc').value) && (!q || [c.numDoc, c.note, nomeP(PERC.find(p => p.id === c.percId))].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.dataPag).localeCompare(String(a.dataPag)));
+  const T = L.reduce((t, c) => ({ p4: t.p4 + num(c.p4), p8: t.p8 + num(c.p8), rit: t.rit + num(c.rit), netto: t.netto + num(c.netto) }), { p4: 0, p8: 0, rit: 0, netto: 0 });
+  $('#comp').innerHTML = !SOST.value ? '<tr><td colspan="9"><div class="empty">Scegli il cliente sostituto d’imposta.</div></td></tr>' : L.length ? L.map(c => { const p = PERC.find(x => x.id === c.percId); return `<tr class="click" data-c="${esc(c.id)}"><td class="nowrap">${itDate(c.dataPag)}</td><td><b>${esc(nomeP(p))}</b><div class="small muted mono">${esc(p ? p.cf : '')}</div></td><td>${esc(c.numDoc || '')}<div class="small muted">${itDate(c.dataDoc)}</div></td><td>${esc(c.causale)}${c.cod6 ? ` <span class="pill">cod. ${esc(c.cod6)}</span>` : ''}</td>
+    <td class="num">${fmt(c.p4)}</td><td class="num">${fmt(c.p8)}</td><td class="num"><b>${fmt(c.rit)}</b></td><td class="num">${fmt(c.netto)}</td><td class="mono">${esc(c.codTrib)}</td></tr>`; }).join('') + `<tr class="tot"><td colspan="4">Totale</td><td class="num">${fmt(T.p4)}</td><td class="num">${fmt(T.p8)}</td><td class="num">${fmt(T.rit)}</td><td class="num">${fmt(T.netto)}</td><td></td></tr>`
+    : `<tr><td colspan="9"><div class="empty">Nessun compenso pagato nel ${ANNO()}${PP.length ? '' : ': inserisci prima i percipienti'}.</div></td></tr>`;
+}
+function schedaComp(c) {
+  const s = sost(); if (!s) { toast('Scegli il sostituto.'); return; }
+  const PP = PERC.filter(p => p.sostId === s.id); if (!PP.length) { toast('Inserisci prima un percipiente.'); T.mostra('perc'); return; }
+  const nuovo = !c;
+  c = c || { dataPag: oggi(), percId: $('#f-perc').value || PP[0].id, causale: PP[0].causale || 'A', aliq: '', baseProvv: 50, ritOverride: '' };
+  const d = dialogo({ titolo: nuovo ? 'Nuovo compenso' : 'Compenso', size: 'lg', html: `<div class="fg">
+    <label class="fld w2">Percipiente<select data-k="percId">${PP.map(p => `<option value="${esc(p.id)}"${p.id === c.percId ? ' selected' : ''}>${esc(nomeP(p))}</option>`).join('')}</select></label>
+    <label class="fld">Data di pagamento<input type="date" data-k="dataPag"><span class="h">Conta la data di pagamento (principio di cassa).</span></label>
+    <label class="fld">Fattura o parcella n.<input data-k="numDoc"></label><label class="fld">del<input type="date" data-k="dataDoc"></label>
+    <label class="fld wa">Causale<select data-k="causale">${opz(Object.entries(CAUSALI).map(([k, v]) => [k, `${k} · ${v}`]), c.causale)}</select></label>
+    <label class="fld">Compenso lordo (con rivalsa INPS 4%)<input data-k="lordo" data-num class="mono"></label>
+    <label class="fld">Spese anticipate in nome del cliente<input data-k="speseAnt" data-num class="mono"></label>
+    <label class="fld">Contributo cassa previdenza<input data-k="cassa" data-num class="mono"></label>
+    <label class="fld">IVA<input data-k="iva" data-num class="mono"></label>
+    <label class="fld">Bollo<input data-k="bollo" data-num class="mono"></label>
+    <label class="fld">Quota imponibile provvigioni (%)<select data-k="baseProvv">${opz([[50, '50% (ordinario)'], [20, '20% (agente con dipendenti o terzi)']], c.baseProvv)}</select></label>
+    <label class="fld">Aliquota ritenuta (%)<input data-k="aliq" data-num class="mono" placeholder="automatica"></label>
+    <label class="fld">Ritenuta (se diversa)<input data-k="ritOverride" data-num class="mono" placeholder="calcolata"></label>
+    <label class="fld w2">Codice delle somme non soggette (punto 6)<select data-k="cod6">${opz(CODICI6, c.cod6)}</select></label>
+    <label class="fld wa">Note<input data-k="note"></label></div><div class="lm" id="d-calc"></div>`,
+    pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, c);
+  const aggiorna = () => { const v = leggi(d.el), p = PERC.find(x => x.id === v.percId), k = calcola(v, p);
+    d.$('#d-calc').innerHTML = `<div><span>Ammontare lordo corrisposto (punto 4)</span><span>${eur(k.p4)}</span></div><div><span>Altre somme non soggette (punto 7)${k.cod6 ? ' · codice ' + k.cod6 : ''}</span><span>${eur(k.p7)}</span></div><div><span>Imponibile (punto 8)</span><span>${eur(k.p8)}</span></div><div><span>Ritenuta a titolo d’acconto ${fmt(k.aliq, 0)}% (punto 9)</span><span>${eur(k.rit)}</span></div><div class="tot"><span>Netto da pagare</span><span>${eur(k.netto)}</span></div><div><span>Codice tributo</span><span>${codTributo(v.causale, sost())}</span></div>${p && p.regime === 'forf' ? '<div><span>Regime forfetario</span><span>nessuna ritenuta</span></div>' : ''}`; };
+  aggiorna(); d.el.addEventListener('input', aggiorna); d.el.addEventListener('change', e => { if (e.target.dataset.k === 'percId') { const p = PERC.find(x => x.id === e.target.value); if (p && p.causale) d.$('[data-k=causale]').value = p.causale; } aggiorna(); });
+  d.on('del', async () => { if (await conferma('Eliminare il compenso?', { si: 'Elimina', pericolo: true })) { await C_COMP.elimina(c.id); d.chiudi(); } });
+  d.on('ok', async () => {
+    const v = leggi(d.el); if (!v.dataPag || !num(v.lordo)) { d.msg('Indica data di pagamento e compenso.', 'err'); return; }
+    const p = PERC.find(x => x.id === v.percId), k = calcola(v, p);
+    const o = { ...c, ...v, ...k, sostId: s.id, anno: +v.dataPag.slice(0, 4), mese: +v.dataPag.slice(5, 7), codTrib: codTributo(v.causale, s) };
+    await C_COMP.salva(o); d.chiudi(); toast('Compenso salvato.');
+  });
+}
+
+/* ---------------- percipienti ---------------- */
+function disegnaPerc() {
+  const L = PERC.filter(p => p.sostId === SOST.value).sort((a, b) => nomeP(a).localeCompare(nomeP(b), 'it')), C = compAnno();
+  $('#perc').innerHTML = !SOST.value ? '<tr><td colspan="6"><div class="empty">Scegli il sostituto.</div></td></tr>' : L.length ? L.map(p => { const cc = C.filter(c => c.percId === p.id); return `<tr class="click" data-p="${esc(p.id)}"><td><b>${esc(nomeP(p))}</b>${p.piva ? `<div class="small muted">P.IVA ${esc(p.piva)}</div>` : ''}</td><td class="mono">${esc(p.cf || '')} ${p.cf && !cfOk(p.cf) ? '<span class="pill err">non valido</span>' : ''}</td><td>${REGIMI[p.regime] || ''}</td><td>${esc(p.causale || '')}</td><td class="num">${fmt(cc.reduce((s, c) => s + num(c.p4), 0))}</td><td class="num">${fmt(cc.reduce((s, c) => s + num(c.rit), 0))}</td></tr>`; }).join('')
+    : '<tr><td colspan="6"><div class="empty">Nessun percipiente: inseriscili a mano o importali da un file CSV.</div></td></tr>';
+}
+function schedaPerc(p) {
+  const s = sost(); if (!s) { toast('Scegli il sostituto.'); return; }
+  const nuovo = !p; p = p || { tipo: 'PF', regime: 'ord', causale: 'A' };
+  const d = dialogo({ titolo: nuovo ? 'Nuovo percipiente' : nomeP(p), size: 'lg', html: `<div class="fg">
+    <label class="fld">Tipo<select data-k="tipo">${opz([['PF', 'Persona fisica'], ['PG', 'Società o ente']], p.tipo)}</select></label>
+    <label class="fld">Cognome<input data-k="cognome"></label><label class="fld">Nome<input data-k="nome"></label>
+    <label class="fld w2">Denominazione (società o ente)<input data-k="denominazione"></label>
+    <label class="fld">Codice fiscale<input data-k="cf" data-up class="mono" maxlength="16"><span class="h" id="d-cfh"></span></label>
+    <label class="fld">Partita IVA<input data-k="piva" class="mono" maxlength="11"></label>
+    <label class="fld">Sesso<select data-k="sesso">${opz([['', '—'], ['M', 'M'], ['F', 'F']], p.sesso)}</select></label>
+    <label class="fld">Data di nascita<input type="date" data-k="nascita"></label><label class="fld">Comune o Stato di nascita<input data-k="comNascita" data-up></label><label class="fld">Prov.<input data-k="provNascita" data-up maxlength="2"></label>
+    <label class="fld w2">Domicilio fiscale: indirizzo<input data-k="indirizzo"></label><label class="fld">Comune<input data-k="comune" data-up></label><label class="fld">Prov.<input data-k="prov" data-up maxlength="2"></label><label class="fld">CAP<input data-k="cap" maxlength="5"></label>
+    <label class="fld">Regime fiscale<select data-k="regime">${opz(Object.entries(REGIMI), p.regime)}</select></label>
+    <label class="fld w2">Causale abituale<select data-k="causale">${opz(Object.entries(CAUSALI).map(([k, v]) => [k, `${k} · ${v}`]), p.causale)}</select></label>
+    <label class="fld">E-mail o PEC per la CU<input data-k="email"></label>
+    <label class="fld wa">Note<input data-k="note"></label></div>`, pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, p);
+  const chk = () => { const v = d.$('[data-k=cf]').value.trim().toUpperCase(); d.$('#d-cfh').textContent = v ? (cfOk(v) ? 'Codice fiscale corretto' : 'Codice fiscale non valido') : ''; d.$('#d-cfh').className = 'h ' + (v ? (cfOk(v) ? 'ok' : 'err') : ''); };
+  chk(); d.$('[data-k=cf]').addEventListener('input', chk);
+  d.on('del', async () => { if (COMP.some(c => c.percId === p.id)) { d.msg('Ha compensi registrati: elimina prima quelli.', 'err'); return; } if (await conferma('Eliminare il percipiente?', { si: 'Elimina', pericolo: true })) { await C_PERC.elimina(p.id); d.chiudi(); } });
+  d.on('ok', async () => { const v = leggi(d.el); if (!v.cf || !(v.cognome || v.denominazione)) { d.msg('Indica nome e codice fiscale.', 'err'); return; } await C_PERC.salva({ ...p, ...v, sostId: s.id }); d.chiudi(); toast('Percipiente salvato.'); });
+}
+async function importaPerc() {
+  const s = sost(); if (!s) { toast('Scegli il sostituto.'); return; }
+  const [f] = await SL.scegliFile('.csv,text/csv'); if (!f) return;
+  const R = SL.csvLeggi(await SL.leggiFile(f)); if (R.length < 2) { toast('File vuoto.'); return; }
+  const H = R[0].map(h => h.toLowerCase().trim()), col = (...n) => H.findIndex(h => n.some(x => h.includes(x)));
+  const iCf = col('codice fiscale', 'cf'), iCog = col('cognome'), iNom = col('nome'), iDen = col('denominazione', 'ragione'), iPi = col('partita', 'p.iva', 'piva'), iReg = col('regime'), iCau = col('causale');
+  if (iCf < 0) { toast('Serve almeno la colonna «Codice fiscale».'); return; }
+  let n = 0;
+  for (const r of R.slice(1)) { const cf = (r[iCf] || '').trim().toUpperCase(); if (!cf || PERC.some(p => p.sostId === s.id && p.cf === cf)) continue;
+    const den = iDen >= 0 ? r[iDen] : ''; await C_PERC.salva({ sostId: s.id, tipo: den && !(iCog >= 0 && r[iCog]) ? 'PG' : 'PF', cognome: iCog >= 0 ? r[iCog] : '', nome: iNom >= 0 && iNom !== iCog ? r[iNom] : '', denominazione: den || '', cf, piva: iPi >= 0 ? r[iPi].replace(/\D/g, '') : '', regime: iReg >= 0 && /forf/i.test(r[iReg]) ? 'forf' : iReg >= 0 && /minim/i.test(r[iReg]) ? 'min' : 'ord', causale: iCau >= 0 && CAUSALI[(r[iCau] || '').trim().toUpperCase()] ? r[iCau].trim().toUpperCase() : 'A' }); n++; }
+  toast(`${n} percipienti importati.`);
+}
+
+/* ---------------- versamenti ---------------- */
+function versamenti() {
+  const G = new Map();
+  for (const c of compAnno()) { if (!num(c.rit)) continue; const k = `${c.mese}|${c.codTrib}`; const g = G.get(k) || { mese: c.mese, cod: c.codTrib, rit: 0, n: 0 }; g.rit = r2(g.rit + num(c.rit)); g.n++; G.set(k, g); }
+  return [...G.values()].map(g => { const id = `${SOST.value}_${ANNO()}_${pad(g.mese)}_${g.cod}`; return { ...g, id, scad: scadVers(ANNO(), g.mese), vers: VERS.get(id) || null }; }).sort((a, b) => a.mese - b.mese || a.cod.localeCompare(b.cod));
+}
+function disegnaVers() {
+  const V = versamenti();
+  $('#vers').innerHTML = V.length ? V.map(v => { const ok = v.vers && v.vers.dataVers, ritardo = ok && v.vers.dataVers > v.scad, diff = ok ? r2(num(v.vers.importo) - v.rit) : 0;
+    return `<tr><td>${cap(MESI[v.mese - 1])} ${ANNO()}<div class="small muted">${v.n} pagamenti</div></td><td class="mono">${v.cod}<div class="small muted">mese rif. 00${pad(v.mese)}</div></td><td class="num"><b>${fmt(v.rit)}</b></td><td class="nowrap">${itDate(v.scad)}${!ok ? `<div class="small ${v.scad < oggi() ? 'note err' : 'muted'}">${quando(v.scad)}</div>` : ''}</td>
+    <td><input type="date" data-vd="${esc(v.id)}" value="${esc(v.vers?.dataVers || '')}"></td><td><input class="num" data-vi="${esc(v.id)}" value="${v.vers && v.vers.importo !== '' && v.vers.importo != null ? fmt(v.vers.importo) : ''}" placeholder="${fmt(v.rit)}"></td><td><input class="num" data-vs="${esc(v.id)}" value="${v.vers && num(v.vers.ravv) ? fmt(v.vers.ravv) : ''}"></td>
+    <td>${ok ? (ritardo ? '<span class="pill warn">tardivo</span>' : Math.abs(diff) > 0.01 ? `<span class="pill err">differenza ${fmt(diff)}</span>` : '<span class="pill ok">versato</span>') : v.scad < oggi() ? '<span class="pill err">omesso</span>' : '<span class="pill">da versare</span>'}</td>
+    <td class="act">${ok ? '' : `<button class="btn sm" data-f24="${esc(v.id)}">F24</button>`}</td></tr>`; }).join('') : '<tr><td colspan="9"><div class="empty">Nessuna ritenuta operata nell’anno.</div></td></tr>';
+}
+async function salvaVers(id, patch) {
+  const v = versamenti().find(x => x.id === id); if (!v) return;
+  const o = { ...(VERS.get(id) || {}), id, sostId: SOST.value, anno: ANNO(), mese: v.mese, cod: v.cod, ritenute: v.rit, ...patch };
+  if (o.dataVers && (o.importo === '' || o.importo == null)) o.importo = v.rit;
+  o.scad = o.dataVers ? [] : [{ data: v.scad, titolo: `Versamento ritenute ${v.cod} di ${MESI[v.mese - 1]} ${ANNO()} (${eur(v.rit)})` }];
+  o.clienteId = SOST.value; VERS.set(id, o); await C_VERS.salva(o);
+}
+$('#vers').addEventListener('change', e => { const t = e.target; if (t.dataset.vd) salvaVers(t.dataset.vd, { dataVers: t.value }); else if (t.dataset.vi) salvaVers(t.dataset.vi, { importo: t.value.trim() === '' ? '' : r2(num(t.value)) }); else if (t.dataset.vs) salvaVers(t.dataset.vs, { ravv: r2(num(t.value)) }); });
+$('#vers').addEventListener('click', e => {
+  const b = e.target.closest('[data-f24]'); if (!b) return; const v = versamenti().find(x => x.id === b.dataset.f24), s = sost(); if (!v || !s) return;
+  const stessa = versamenti().filter(x => x.scad === v.scad && !(x.vers && x.vers.dataVers));
+  SL.apriF24({ app: 'cu', modello: 'Ritenute', anno: String(ANNO()), contrib: { cf: s.cf || s.piva || '', cognome: s.tipo === 'PF' ? s.cognome || nomeCli(s) : nomeCli(s), nome: s.tipo === 'PF' ? s.nome || '' : '' }, noMagg: true, noAcc2: true, crediti: [], avvisi: [],
+    etichetta: `Ritenute di ${MESI[v.mese - 1]} ${ANNO()}`, scadenze: { saldo: v.scad, acc2: v.scad }, scadNota: `Ritenute operate a ${MESI[v.mese - 1]}: versamento entro il ${itDate(v.scad)}.`,
+    righe: stessa.map(x => ({ sez: 'erario', cod: x.cod, desc: `Ritenute ${x.cod} – ${MESI[x.mese - 1]} ${ANNO()}`, imp: x.rit, anno: String(ANNO()), rat: `00${pad(x.mese)}`, scad: 'saldo' })) });
+});
+
+/* ---------------- Certificazioni Uniche ---------------- */
+function righeCU(pid) {
+  const G = new Map();
+  for (const c of compAnno().filter(c => c.percId === pid)) { const k = `${c.causale}|${c.cod6 || ''}`; const g = G.get(k) || { causale: c.causale, cod6: c.cod6 || '', p4: 0, p7: 0, p8: 0, p9: 0 }; g.p4 = r2(g.p4 + num(c.p4)); g.p7 = r2(g.p7 + num(c.p7)); g.p8 = r2(g.p8 + num(c.p8)); g.p9 = r2(g.p9 + num(c.rit)); G.set(k, g); }
+  return [...G.values()];
+}
+const percAnno = () => [...new Set(compAnno().map(c => c.percId))].map(id => PERC.find(p => p.id === id)).filter(Boolean).sort((a, b) => nomeP(a).localeCompare(nomeP(b), 'it'));
+function disegnaCU() {
+  $('#cu-tit').textContent = `Certificazioni Uniche ${ANNO() + 1} – redditi ${ANNO()}`;
+  const L = percAnno();
+  $('#cu').innerHTML = L.length ? `<div class="tw"><table class="t"><thead><tr><th>Percipiente</th><th>Causale</th><th>Cod.</th><th class="num">Punto 4</th><th class="num">Punto 7</th><th class="num">Punto 8</th><th class="num">Punto 9</th><th></th></tr></thead><tbody>${L.map(p => righeCU(p.id).map((r, i, a) => `<tr>${i === 0 ? `<td rowspan="${a.length}"><b>${esc(nomeP(p))}</b><div class="small muted mono">${esc(p.cf)}</div></td>` : ''}<td>${esc(r.causale)}</td><td>${esc(r.cod6)}</td><td class="num">${fmt(r.p4)}</td><td class="num">${fmt(r.p7)}</td><td class="num">${fmt(r.p8)}</td><td class="num">${fmt(r.p9)}</td>${i === 0 ? `<td rowspan="${a.length}" class="act"><button class="btn sm" data-cup="${esc(p.id)}">Stampa</button> <button class="btn sm" data-cuw="${esc(p.id)}">Word</button></td>` : ''}</tr>`).join('')).join('')}</tbody></table></div>` : '<div class="empty">Nessun compenso nell’anno: nessuna certificazione da rilasciare.</div>';
+}
+function corpoCU(p) {
+  const s = sost(), R = righeCU(p.id), sede = [s.sedeIndirizzo, [s.sedeCap, s.sedeComune].filter(Boolean).join(' '), s.sedeProv && `(${s.sedeProv})`].filter(Boolean).join(' ');
+  return `<h1>Certificazione Unica ${ANNO() + 1}</h1><p class="small">Certificazione dei redditi di lavoro autonomo, provvigioni e redditi diversi corrisposti nel ${ANNO()}</p>
+  <h2>Dati relativi al sostituto d’imposta</h2><div class="kv"><div>Codice fiscale</div><div><b>${esc(s.cf || s.piva || '')}</b></div><div>Denominazione</div><div>${esc(nomeCli(s))}</div><div>Sede</div><div>${esc(sede)}</div><div>Telefono / e-mail</div><div>${esc([s.telefono, s.pec || s.email].filter(Boolean).join(' · '))}</div></div>
+  <h2>Dati relativi al percipiente</h2><div class="kv"><div>Codice fiscale</div><div><b>${esc(p.cf)}</b></div><div>${p.tipo === 'PG' ? 'Denominazione' : 'Cognome e nome'}</div><div>${esc(nomeP(p))}</div>${p.tipo !== 'PG' ? `<div>Sesso e nascita</div><div>${esc([p.sesso, itDate(p.nascita), p.comNascita, p.provNascita && `(${p.provNascita})`].filter(Boolean).join(' '))}</div>` : ''}<div>Domicilio fiscale</div><div>${esc([p.indirizzo, p.cap, p.comune, p.prov && `(${p.prov})`].filter(Boolean).join(' '))}</div></div>
+  <h2>Certificazione lavoro autonomo, provvigioni e redditi diversi</h2>
+  <table><thead><tr><th>1 Causale</th><th>6 Codice</th><th class="n">4 Ammontare lordo corrisposto</th><th class="n">7 Altre somme non soggette a ritenuta</th><th class="n">8 Imponibile</th><th class="n">9 Ritenute a titolo d’acconto</th></tr></thead><tbody>${R.map(r => `<tr><td>${esc(r.causale)}</td><td>${esc(r.cod6)}</td><td class="n">${fmt(r.p4)}</td><td class="n">${fmt(r.p7)}</td><td class="n">${fmt(r.p8)}</td><td class="n">${fmt(r.p9)}</td></tr>`).join('')}</tbody></table>
+  <p class="small">Causali: ${R.map(r => `${esc(r.causale)} – ${esc(CAUSALI[r.causale] || '')}`).join('; ')}.</p>
+  <div class="firma"><div>Data<i>${itDate(oggi())}</i></div><div>Firma del sostituto d’imposta<i>${esc(s.rappNome || nomeCli(s))}</i></div></div>`;
+}
+$('#cu').addEventListener('click', e => { const a = e.target.closest('[data-cup]'), b = e.target.closest('[data-cuw]'); const p = PERC.find(x => x.id === (a || b || {}).dataset?.[a ? 'cup' : 'cuw']); if (!p) return; if (a) documento(`CU ${ANNO() + 1} – ${nomeP(p)}`, corpoCU(p), { senzaIntestazione: true }); else word(`CU${ANNO() + 1}_${p.cf}.doc`, `CU ${ANNO() + 1}`, corpoCU(p)); });
+$('#cu-tutte').onclick = () => { const L = percAnno(); if (!L.length) return; documento(`CU ${ANNO() + 1}`, L.map((p, i) => `<div class="${i ? 'pb' : ''}">${corpoCU(p)}</div>`).join(''), { senzaIntestazione: true }); };
+$('#cu-csv').onclick = () => { const s = sost(); csv(`CU${ANNO() + 1}_${s ? s.cf : ''}.csv`, ['CF sostituto', 'CF percipiente', 'Percipiente', 'Causale (1)', 'Codice (6)', 'Ammontare lordo (4)', 'Altre somme non soggette (7)', 'Imponibile (8)', 'Ritenute a titolo d’acconto (9)'], percAnno().flatMap(p => righeCU(p.id).map(r => [s ? s.cf || s.piva : '', p.cf, nomeP(p), r.causale, r.cod6, r.p4, r.p7, r.p8, r.p9]))); };
+
+/* ---------------- quadro ST ---------------- */
+function righeST() { return versamenti().map(v => ({ per: `${pad(v.mese)}/${ANNO()}`, rit: v.rit, versato: v.vers ? num(v.vers.importo) : 0, int: v.vers ? num(v.vers.ravv) : 0, cod: v.cod, data: v.vers ? v.vers.dataVers : '', ravv: v.vers && v.vers.dataVers > v.scad })); }
+function disegnaST() {
+  const R = righeST();
+  $('#st').innerHTML = R.length ? `<div class="tw"><table class="t"><thead><tr><th>Periodo di riferimento</th><th class="num">Ritenute operate</th><th class="num">Importo versato</th><th class="num">Interessi e sanzioni</th><th>Ravv.</th><th>Codice tributo</th><th>Data versamento</th></tr></thead><tbody>${R.map(r => `<tr><td class="mono">${r.per}</td><td class="num">${fmt(r.rit)}</td><td class="num">${fmt(r.versato)}</td><td class="num">${r.int ? fmt(r.int) : ''}</td><td>${r.ravv ? 'sì' : ''}</td><td class="mono">${r.cod}</td><td>${itDate(r.data)}</td></tr>`).join('')}</tbody></table></div><p class="note">I righi senza data di versamento vanno completati prima di trasmettere il 770 (31 ottobre ${ANNO() + 1}, spostato al primo giorno lavorativo).</p>` : '<div class="empty">Nessun versamento da indicare.</div>';
+}
+$('#st-csv').onclick = () => csv(`770_ST_${ANNO()}.csv`, ['Periodo', 'Ritenute operate', 'Importo versato', 'Interessi e sanzioni', 'Ravvedimento', 'Codice tributo', 'Data versamento'], righeST().map(r => [r.per, r.rit, r.versato, r.int, r.ravv ? 'X' : '', r.cod, itDate(r.data)]));
+$('#st-stampa').onclick = () => { const s = sost(); documento(`770 quadro ST ${ANNO()}`, `<h1>Modello 770 – prospetto del quadro ST</h1><p class="small">${esc(nomeCli(s))} · C.F. ${esc(s ? s.cf : '')} · ritenute operate nel ${ANNO()}</p><table><thead><tr><th>Periodo</th><th class="n">Ritenute operate</th><th class="n">Importo versato</th><th class="n">Interessi</th><th>Ravv.</th><th>Codice</th><th>Data versamento</th></tr></thead><tbody>${righeST().map(r => `<tr><td>${r.per}</td><td class="n">${fmt(r.rit)}</td><td class="n">${fmt(r.versato)}</td><td class="n">${r.int ? fmt(r.int) : ''}</td><td>${r.ravv ? 'X' : ''}</td><td>${r.cod}</td><td>${itDate(r.data)}</td></tr>`).join('')}</tbody></table>`); };
+$('#b-csvc').onclick = () => csv(`compensi_${ANNO()}.csv`, ['Data pagamento', 'Percipiente', 'Codice fiscale', 'Documento', 'Data documento', 'Causale', 'Codice (6)', 'Lordo (4)', 'Non soggette (7)', 'Imponibile (8)', 'Aliquota', 'Ritenuta (9)', 'Netto', 'Codice tributo'],
+  compAnno().map(c => { const p = PERC.find(x => x.id === c.percId); return [itDate(c.dataPag), nomeP(p), p ? p.cf : '', c.numDoc || '', itDate(c.dataDoc), c.causale, c.cod6 || '', num(c.p4), num(c.p7), num(c.p8), num(c.aliq), num(c.rit), num(c.netto), c.codTrib]; }));
+
+/* ---------------- eventi ---------------- */
+$('#b-comp').onclick = () => schedaComp(); $('#b-perc').onclick = () => schedaPerc(); $('#b-impp').onclick = importaPerc;
+$('#f-perc').onchange = disegnaComp; $('#f-q').oninput = disegnaComp;
+document.addEventListener('click', e => { const c = e.target.closest('tr[data-c]'); if (c) schedaComp(COMP.find(x => x.id === c.dataset.c)); const p = e.target.closest('tr[data-p]'); if (p) schedaPerc(PERC.find(x => x.id === p.dataset.p)); });
+const T = SL.tabs($('#tabs'), () => tutto());
+function tutto() { kpi(); const t = T.attiva(); if (t === 'perc') disegnaPerc(); else if (t === 'vers') disegnaVers(); else if (t === 'cu') disegnaCU(); else if (t === 'st') disegnaST(); else disegnaComp(); }
+function carica() { tutto(); }
+/* i versamenti dovuti diventano scadenze anche prima che vengano registrati (per lo Scadenziario) */
+let syncT = null;
+function syncVers() {
+  clearTimeout(syncT); syncT = setTimeout(async () => {
+    const G = new Map();
+    for (const c of COMP) { if (!num(c.rit) || !c.dataPag) continue; const anno = +String(c.dataPag).slice(0, 4), mese = +String(c.dataPag).slice(5, 7), id = `${c.sostId}_${anno}_${pad(mese)}_${c.codTrib}`; const g = G.get(id) || { id, sostId: c.sostId, anno, mese, cod: c.codTrib, rit: 0 }; g.rit = r2(g.rit + num(c.rit)); G.set(id, g); }
+    for (const g of G.values()) {
+      const v = VERS.get(g.id), scad = v && v.dataVers ? [] : [{ data: scadVers(g.anno, g.mese), titolo: `Versamento ritenute ${g.cod} di ${MESI[g.mese - 1]} ${g.anno} (${eur(g.rit)})` }];
+      if (!v || Math.abs(num(v.ritenute) - g.rit) > 0.005 || JSON.stringify(v.scad || []) !== JSON.stringify(scad)) { try { await C_VERS.salva({ ...(v || {}), id: g.id, sostId: g.sostId, clienteId: g.sostId, anno: g.anno, mese: g.mese, cod: g.cod, ritenute: g.rit, scad }); } catch (e) {} }
+    }
+  }, 900);
+}
+C_PERC.ascolta(L => { PERC = L; tutto(); });
+C_COMP.ascolta(L => { COMP = L; tutto(); syncVers(); });
+C_VERS.ascolta(L => { VERS = new Map(L.map(x => [x.id, x])); tutto(); syncVers(); });
+Clienti.onChange(tutto);
+window.SL_SOGGETTO = () => nomeCli(sost()); window.SL_ANNO = () => ANNO();
+})();
+</script>

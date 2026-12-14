@@ -1,0 +1,251 @@
+<!--@app ade-->
+<!--@titolo Controlli dell’Agenzia delle Entrate-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Adempimenti dello Studio</p><h1>Controlli dell’Agenzia delle Entrate</h1>
+        <p class="lead">Avvisi bonari dei controlli automatici e formali con termini, sanzioni ridotte, rateazione e F24; lettere di compliance; verifiche periodiche del cassetto fiscale di ogni cliente.</p></div>
+      <div class="row no-print"><button class="btn pri" id="b-atto">Nuovo avviso o atto</button><button class="btn" id="b-comp">Nuova lettera di compliance</button></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="atti">Avvisi bonari e atti<span class="c" id="c-atti"></span></button><button data-tab="comp">Lettere di compliance<span class="c" id="c-comp"></span></button><button data-tab="cass">Cassetto fiscale<span class="c" id="c-cass"></span></button><button data-tab="info">Regole applicate</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="kpis" id="kpi"></div>
+  <section data-pane="atti" class="card">
+    <div class="tools"><div id="a-cli"></div><div class="seg" id="a-st"></div><input class="srch" id="a-q" type="search" placeholder="Cerca"><button class="btn sm" id="a-csv">Esporta Excel</button></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Cliente</th><th>Atto</th><th>Anno</th><th>Ricevuto</th><th>Pagare entro</th><th class="num">Dovuto</th><th>Stato</th></tr></thead><tbody id="atti"></tbody></table></div>
+  </section>
+  <section data-pane="comp" class="card" hidden>
+    <div class="tools"><div id="c-cli"></div><div class="seg" id="c-st"></div></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Cliente</th><th>Comunicazione</th><th>Anno</th><th>Ricevuta</th><th>Anomalia</th><th class="num">Importo</th><th>Azione</th><th>Stato</th></tr></thead><tbody id="comp"></tbody></table></div>
+  </section>
+  <section data-pane="cass" hidden>
+    <div class="card"><div class="row sp"><div id="k-cli"></div><div class="row"><label class="small muted">Controllo ogni <select id="k-freq"><option value="30">30 giorni</option><option value="60">60 giorni</option><option value="90">90 giorni</option><option value="180">6 mesi</option><option value="365">anno</option></select></label><button class="btn pri" id="k-tutto">Segna tutto verificato oggi</button></div></div>
+      <p class="note" id="k-del"></p>
+      <div id="cass"></div></div>
+    <div class="card"><h2>Situazione dei clienti</h2><div id="cass-tot"></div></div>
+  </section>
+  <section data-pane="info" class="card" hidden><div id="info"></div></section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, fmt, eur, num, r2, oggi, itDate, addDays, giorni, quando, proroga, dt, iso, coll, Clienti, nomeCli, selCliente, dialogo, conferma, leggi, scrivi, opz, toast, csv } = SL;
+await SL.avvia();
+const C_ATTI = coll('atti'), C_COMP = coll('compliance'), C_CASS = coll('cassetto'), C_DEL = coll('deleghe', 'tel');
+let ATTI = [], COMP = [], CASS = new Map(), DEL = [];
+const TIPI = {
+  '36bis': ['Avviso bonario – controllo automatico (art. 36-bis DPR 600/1973)', 1 / 3, true],
+  '54bis': ['Avviso bonario IVA – controllo automatico (art. 54-bis DPR 633/1972)', 1 / 3, true],
+  '36ter': ['Esito del controllo formale (art. 36-ter DPR 600/1973)', 2 / 3, true],
+  '770': ['Avviso bonario 770 – controllo automatico', 1 / 3, true],
+  'tassazione': ['Comunicazione di tassazione separata', 0, false],
+  'cartella': ['Cartella di pagamento', 0, false],
+  'accertamento': ['Avviso di accertamento', 0, false],
+  'contraddittorio': ['Schema d’atto e invito al contraddittorio', 0, false],
+  'altro': ['Altro atto', 0, false]
+};
+const STATI_A = { esame: ['Da esaminare', 'warn'], riesame: ['Richiesta di riesame / CIVIS', 'acc'], pagato: ['Pagato', 'ok'], rate: ['In rateazione', 'acc'], sgravio: ['Annullato / sgravato', 'ok'], ruolo: ['Iscritto a ruolo', 'err'], chiuso: ['Chiuso', ''] };
+const MODELLI = ['Redditi PF', 'Redditi SP', 'Redditi SC', 'Redditi ENC', 'IRAP', 'IVA', '770', '730', 'Altro'];
+const TASSO_RATE = 0.035;
+
+/* ---------------- calcoli dell'avviso bonario ---------------- */
+/* termine di 60 o 90 giorni, sospeso dal 1° agosto al 4 settembre (art. 7-quater, c. 17, DL 193/2016) */
+function termine(a) { if (!a.dataRicevimento) return ''; let n = a.canale === 'intermediario' ? 90 : 60, d = a.dataRicevimento; while (n > 0) { d = addDays(d, 1); const md = d.slice(5); if (md >= '08-01' && md <= '09-04') continue; n--; } return proroga(d); }
+function tot(a) {
+  const R = a.righe || [], t = { imp: 0, int: 0, sp: 0 };
+  R.forEach(x => { t.imp += num(x.imposta); t.int += num(x.interessi); t.sp += num(x.sanzione); });
+  const T = TIPI[a.tipo] || TIPI.altro, rid = T[2] && a.sanzRidotta !== false ? T[1] : 1;
+  t.sr = a.sanzOverride !== '' && a.sanzOverride != null ? num(a.sanzOverride) : r2(t.sp * rid);
+  t.dov = r2(t.imp + t.int + t.sr); return t;
+}
+const fineTrim = s => { const d = dt(s), m = d.getMonth(), q = Math.floor(m / 3); return iso(new Date(d.getFullYear(), q * 3 + 3, 0, 12)); };
+function piano(a) {
+  const n = Math.max(1, Math.min(20, +a.nRate || 1)), t = tot(a), d1 = termine(a); if (!d1) return [];
+  const quota = r2(t.dov / n), out = [];
+  const elab = a.dataElaborazione || a.dataRicevimento, dInt = elab ? iso(new Date(dt(elab).getFullYear(), dt(elab).getMonth() + 2, 1, 12)) : d1;
+  let sc = d1;
+  for (let i = 1; i <= n; i++) {
+    if (i > 1) sc = proroga(fineTrim(addDays(fineTrim(i === 2 ? d1 : out[i - 2].orig), 1)));
+    const cap = i === n ? r2(t.dov - quota * (n - 1)) : quota;
+    const gg = i > 1 ? Math.max(0, giorni(dInt, sc)) : 0, int = i > 1 ? r2(cap * TASSO_RATE * gg / 365) : 0;
+    out.push({ n: i, scad: sc, orig: i > 1 ? fineTrim(addDays(fineTrim(i === 2 ? d1 : out[i - 2].orig), 1)) : d1, cap, int, tot: r2(cap + int), pagata: !!(a.pagate || {})[i] });
+  }
+  return out;
+}
+function scadAtto(a) {
+  if (['pagato', 'sgravio', 'chiuso', 'ruolo'].includes(a.stato)) return [];
+  if (!TIPI[a.tipo] || !TIPI[a.tipo][2]) return a.scadenza ? [{ data: a.scadenza, titolo: `${TIPI[a.tipo]?.[0] || 'Atto'}: termine` }] : [];
+  if (a.stato === 'rate') return piano(a).filter(r => !r.pagata).map(r => ({ data: r.scad, titolo: `Avviso bonario ${a.annoImposta || ''}: rata ${r.n}/${a.nRate} (${eur(r.tot)})` }));
+  const d = termine(a); return d ? [{ data: d, titolo: `Avviso bonario ${a.annoImposta || ''}: pagamento con sanzione ridotta` }] : [];
+}
+
+/* ---------------- KPI ---------------- */
+function kpi() {
+  const aperti = ATTI.filter(a => !['pagato', 'sgravio', 'chiuso'].includes(a.stato));
+  const urg = aperti.flatMap(scadAtto).filter(s => giorni(oggi(), s.data) <= 15);
+  const dov = aperti.filter(a => a.stato !== 'rate').reduce((s, a) => s + tot(a).dov, 0) + aperti.filter(a => a.stato === 'rate').reduce((s, a) => s + piano(a).filter(r => !r.pagata).reduce((x, r) => x + r.tot, 0), 0);
+  const cAp = COMP.filter(c => c.stato !== 'chiusa').length;
+  const cassScad = Clienti.tutti().filter(c => c.stato !== 'cessata' && prossimaVerifica(c.id) <= oggi()).length;
+  $('#kpi').innerHTML = `<div class="kpi ${urg.length ? 'err' : 'ok'}"><span class="l">Termini entro 15 giorni</span><span class="v">${urg.length}</span><span class="s">pagamenti e rate</span></div>
+    <div class="kpi"><span class="l">Avvisi e atti aperti</span><span class="v">${aperti.length}</span><span class="s">${eur(dov)} ancora da pagare</span></div>
+    <div class="kpi ${cAp ? 'warn' : ''}"><span class="l">Lettere di compliance aperte</span><span class="v">${cAp}</span><span class="s">in verifica o da rispondere</span></div>
+    <div class="kpi ${cassScad ? 'warn' : ''}"><span class="l">Cassetti da verificare</span><span class="v">${cassScad}</span><span class="s">controllo periodico scaduto</span></div>`;
+  $('#c-atti').textContent = urg.length || ''; $('#c-atti').className = 'c' + (urg.length ? ' hot' : '');
+  $('#c-comp').textContent = cAp || ''; $('#c-cass').textContent = cassScad || '';
+}
+
+/* ---------------- avvisi e atti ---------------- */
+let AST = 'aperti';
+const aCli = selCliente($('#a-cli'), { tutti: 'Tutti i clienti', onChange: () => disegnaAtti() });
+function disegnaAtti() {
+  $('#a-st').innerHTML = [['aperti', 'Aperti'], ['', 'Tutti'], ...Object.entries(STATI_A).map(([k, v]) => [k, v[0].split(' /')[0]])].map(([k, t]) => `<button data-as="${k}" aria-pressed="${AST === k}">${t}</button>`).join('');
+  const fc = aCli.value, q = $('#a-q').value.trim().toLowerCase();
+  const L = ATTI.filter(a => (!fc || a.clienteId === fc) && (AST === '' || (AST === 'aperti' ? !['pagato', 'sgravio', 'chiuso'].includes(a.stato) : a.stato === AST)) && (!q || [a.codiceAtto, a.note, a.modello, TIPI[a.tipo]?.[0], nomeCli(Clienti.byId(a.clienteId))].join(' ').toLowerCase().includes(q)))
+    .sort((x, y) => String((scadAtto(x)[0] || {}).data || '9999').localeCompare(String((scadAtto(y)[0] || {}).data || '9999')));
+  $('#atti').innerHTML = L.length ? L.map(a => { const t = tot(a), s = scadAtto(a)[0]; return `<tr class="click" data-atto="${esc(a.id)}"><td><b>${esc(nomeCli(Clienti.byId(a.clienteId)) || '—')}</b></td><td>${esc(TIPI[a.tipo]?.[0] || '')}<div class="small muted">${esc([a.modello, a.codiceAtto && 'atto ' + a.codiceAtto].filter(Boolean).join(' · '))}</div></td><td>${esc(a.annoImposta || '')}</td><td class="nowrap">${itDate(a.dataRicevimento)}</td>
+    <td class="nowrap">${s ? `<b>${itDate(s.data)}</b><div class="small ${giorni(oggi(), s.data) < 0 ? 'note err' : 'muted'}">${quando(s.data)}</div>` : '—'}</td><td class="num">${eur(t.dov)}${a.stato === 'rate' ? `<div class="small muted">${a.nRate} rate</div>` : ''}</td><td><span class="pill ${STATI_A[a.stato]?.[1] || ''}">${STATI_A[a.stato]?.[0] || ''}</span></td></tr>`; }).join('')
+    : `<tr><td colspan="7"><div class="empty">${ATTI.length ? 'Nessun atto con questi filtri.' : 'Nessun avviso registrato.'}</div></td></tr>`;
+}
+const rigaImp = (x = {}) => `<tr><td><input data-r="cod" value="${esc(x.cod || '')}" class="mono" placeholder="es. 9001" style="width:80px"></td><td><input data-r="anno" value="${esc(x.anno || '')}" class="mono" style="width:70px"></td><td><input data-r="descr" value="${esc(x.descr || '')}"></td>
+  <td><input data-r="imposta" value="${x.imposta ? fmt(x.imposta) : ''}" class="num"></td><td><input data-r="interessi" value="${x.interessi ? fmt(x.interessi) : ''}" class="num"></td><td><input data-r="sanzione" value="${x.sanzione ? fmt(x.sanzione) : ''}" class="num"></td><td class="act"><button type="button" class="btn sm ghost" data-rdel>×</button></td></tr>`;
+function schedaAtto(a) {
+  const nuovo = !a;
+  a = a || { codIntRate: '9002', tipo: '36bis', modello: 'Redditi SC', annoImposta: String(+oggi().slice(0, 4) - 2), dataRicevimento: oggi(), canale: 'contribuente', stato: 'esame', nRate: 1, righe: [{}], clienteId: Clienti.attivo() || '', sanzRidotta: true, sanzOverride: '' };
+  const d = dialogo({ titolo: nuovo ? 'Nuovo avviso o atto' : TIPI[a.tipo]?.[0] || 'Atto', size: 'lg', html: `<div class="fg">
+    <label class="fld w2">Cliente<select data-k="clienteId"><option value="">—</option>${Clienti.tutti().map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}</option>`).join('')}</select></label>
+    <label class="fld w2">Tipo<select data-k="tipo">${opz(Object.entries(TIPI).map(([k, v]) => [k, v[0]]), a.tipo)}</select></label>
+    <label class="fld">Dichiarazione<select data-k="modello">${opz(MODELLI, a.modello)}</select></label>
+    <label class="fld">Anno d’imposta<input data-k="annoImposta" class="mono"></label>
+    <label class="fld">Codice atto / identificativo<input data-k="codiceAtto" class="mono"></label>
+    <label class="fld">Data di elaborazione<input type="date" data-k="dataElaborazione"></label>
+    <label class="fld">Ricevuto il<input type="date" data-k="dataRicevimento"></label>
+    <label class="fld">Recapitato<select data-k="canale">${opz([['contribuente', 'Al contribuente (raccomandata o PEC): 60 giorni'], ['intermediario', 'All’intermediario (cassetto o Entratel): 90 giorni']], a.canale)}</select></label>
+    <label class="fld">Termine per altri atti<input type="date" data-k="scadenza"><span class="h">Per cartelle, accertamenti e inviti.</span></label>
+    <label class="fld">Stato<select data-k="stato">${opz(Object.entries(STATI_A).map(([k, v]) => [k, v[0]]), a.stato)}</select></label></div>
+    <fieldset><legend>Importi della comunicazione</legend>
+      <div class="tw"><table class="t"><thead><tr><th>Codice tributo</th><th>Anno</th><th>Descrizione</th><th class="num">Imposta</th><th class="num">Interessi</th><th class="num">Sanzione piena</th><th></th></tr></thead><tbody id="d-righe">${(a.righe || [{}]).map(rigaImp).join('')}</tbody></table></div>
+      <div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="d-add">Aggiungi riga</button></div>
+      <div class="fg" style="margin-top:10px"><label class="fld chk"><input type="checkbox" data-k="sanzRidotta"> Applica la sanzione ridotta (pagamento nei termini)</label>
+      <label class="fld">Sanzione ridotta indicata nella comunicazione<input data-k="sanzOverride" data-num class="mono" placeholder="calcolata"></label></div>
+      <div class="lm" id="d-tot"></div></fieldset>
+    <fieldset><legend>Rateazione</legend><div class="fg"><label class="fld">Numero di rate trimestrali<input data-k="nRate" type="number" min="1" max="20"></label><label class="fld">Codice tributo degli interessi di rateazione<input data-k="codIntRate" class="mono" placeholder="9002"></label></div><div id="d-piano"></div></fieldset>
+    <label class="fld">Note<textarea data-k="note"></textarea></label>`,
+    pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'f24', t: 'Prepara F24' }, { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, a);
+  const pagate = { ...(a.pagate || {}) };
+  const corrente = () => { const v = leggi(d.el); v.righe = d.$$('#d-righe tr').map(tr => { const o = {}; tr.querySelectorAll('[data-r]').forEach(i => o[i.dataset.r] = ['imposta', 'interessi', 'sanzione'].includes(i.dataset.r) ? r2(num(i.value)) : i.value.trim()); return o; }).filter(x => x.cod || x.imposta || x.interessi || x.sanzione); v.pagate = pagate; return { ...a, ...v }; };
+  const ricalcola = () => {
+    const o = corrente(), t = tot(o), T = TIPI[o.tipo] || TIPI.altro, term = termine(o);
+    d.$('#d-tot').innerHTML = `<div><span>Imposta</span><span>${eur(t.imp)}</span></div><div><span>Interessi</span><span>${eur(t.int)}</span></div><div><span>Sanzione ${T[2] && o.sanzRidotta ? `ridotta a ${T[1] === 1 / 3 ? 'un terzo' : 'due terzi'}` : 'piena'}</span><span>${eur(t.sr)}</span></div><div class="tot"><span>Totale dovuto</span><span>${eur(t.dov)}</span></div>${T[2] && term ? `<div><span>Termine per pagare la somma o la prima rata</span><span>${itDate(term)} (${quando(term)})</span></div>` : ''}`;
+    const P = T[2] ? piano(o) : [];
+    d.$('#d-piano').innerHTML = P.length > 1 || (P.length && o.stato === 'rate') ? `<div class="tw" style="margin-top:8px"><table class="t"><thead><tr><th>Rata</th><th>Scadenza</th><th class="num">Quota</th><th class="num">Interessi 3,5%</th><th class="num">Totale</th><th>Pagata</th></tr></thead><tbody>${P.map(r => `<tr><td>${r.n}</td><td>${itDate(r.scad)}</td><td class="num">${fmt(r.cap)}</td><td class="num">${fmt(r.int)}</td><td class="num"><b>${fmt(r.tot)}</b></td><td><input type="checkbox" data-pag="${r.n}" ${pagate[r.n] ? 'checked' : ''} style="width:auto"></td></tr>`).join('')}</tbody></table></div><p class="note">Rate trimestrali di pari importo: la prima entro il termine, le successive entro l’ultimo giorno di ogni trimestre, con gli interessi al 3,5% annuo dal primo giorno del secondo mese successivo all’elaborazione.</p>` : '<p class="note">Pagamento in un’unica soluzione. Indica più rate (fino a 20) per il piano di rateazione.</p>';
+  };
+  ricalcola();
+  d.el.addEventListener('input', ricalcola); d.el.addEventListener('change', e => { const p = e.target.closest('[data-pag]'); if (p) pagate[p.dataset.pag] = p.checked; ricalcola(); });
+  d.el.addEventListener('click', e => { if (e.target.closest('#d-add')) { d.$('#d-righe').insertAdjacentHTML('beforeend', rigaImp()); } const x = e.target.closest('[data-rdel]'); if (x) { x.closest('tr').remove(); ricalcola(); } });
+  d.on('del', async () => { if (await conferma('Eliminare l’atto dall’archivio?', { si: 'Elimina', pericolo: true })) { await C_ATTI.elimina(a.id); d.chiudi(); } });
+  d.on('f24', () => f24(corrente()));
+  d.on('ok', async () => { const o = corrente(); if (!o.clienteId) { d.msg('Scegli il cliente.', 'err'); return; } o.nRate = Math.max(1, Math.min(20, +o.nRate || 1)); o.scad = scadAtto(o); await C_ATTI.salva(o); d.chiudi(); toast('Atto salvato.'); });
+}
+function f24(a) {
+  const c = Clienti.byId(a.clienteId), P = piano(a), r = P.find(x => !x.pagata) || P[0], t = tot(a);
+  if (!c || !r) { toast('Completa cliente, data di ricevimento e importi.'); return; }
+  const k = t.dov ? r.cap / t.dov : 1, righe = [];
+  const T = TIPI[a.tipo] || TIPI.altro, rid = T[2] && a.sanzRidotta !== false ? T[1] : 1, quota = v => r2(v * k);
+  for (const x of a.righe || []) { const imp = quota(num(x.imposta) + num(x.interessi) + (a.sanzOverride !== '' && a.sanzOverride != null ? 0 : num(x.sanzione) * rid)); if (imp > 0) righe.push({ sez: 'erario', cod: x.cod || '', desc: x.descr || 'Avviso bonario', imp, anno: x.anno || a.annoImposta || '', rat: P.length > 1 ? `${String(r.n).padStart(2, '0')}${String(P.length).padStart(2, '0')}` : '', scad: 'saldo' }); }
+  if (a.sanzOverride !== '' && a.sanzOverride != null && num(a.sanzOverride)) righe.push({ sez: 'erario', cod: '', desc: 'Sanzione ridotta (codice dalla comunicazione)', imp: quota(num(a.sanzOverride)), anno: a.annoImposta || '', rat: '', scad: 'saldo' });
+  if (r.int) righe.push({ sez: 'erario', cod: a.codIntRate || '', desc: 'Interessi di rateazione', imp: r.int, anno: a.annoImposta || '', rat: '', scad: 'saldo' });
+  const avvisi = ['Indica nel Modello F24 il codice atto riportato nella comunicazione' + (a.codiceAtto ? ` (${a.codiceAtto})` : '') + '.'];
+  if (righe.some(x => !x.cod)) avvisi.push('Alcune righe non hanno il codice tributo: completale con quelli della comunicazione.');
+  SL.apriF24({ app: 'ade', modello: 'Avviso bonario', anno: String(a.annoImposta || ''), contrib: { cf: c.cf || c.piva || '', cognome: c.tipo === 'PF' ? c.cognome || nomeCli(c) : nomeCli(c), nome: c.tipo === 'PF' ? c.nome || '' : '' }, noMagg: true, noAcc2: true, crediti: [], avvisi,
+    etichetta: `Avviso bonario ${a.annoImposta || ''}${P.length > 1 ? ` – rata ${r.n} di ${P.length}` : ''}`, scadenze: { saldo: r.scad, acc2: r.scad }, scadNota: `Pagamento entro il ${itDate(r.scad)}.`, righe });
+}
+
+/* ---------------- compliance ---------------- */
+const TIPI_C = ['Anomalie ISA', 'Ricavi o compensi non dichiarati (CU, fatture)', 'IVA: LIPE e dichiarazione / fatture', 'Dichiarazione IVA non presentata', 'Redditi da locazione', 'Redditi da partecipazione o plusvalenze', 'Attività estere (quadro RW)', 'Cripto-attività', 'Redditi di lavoro dipendente o pensione', 'Altro'];
+const AZIONI = ['Da valutare', 'Ravvedimento operoso', 'Segnalazione di elementi giustificativi', 'Dichiarazione integrativa', 'Nessuna azione: dati corretti'];
+let CST = 'aperte';
+const cCli = selCliente($('#c-cli'), { tutti: 'Tutti i clienti', onChange: () => disegnaComp() });
+function disegnaComp() {
+  $('#c-st').innerHTML = [['aperte', 'Aperte'], ['', 'Tutte'], ['chiusa', 'Chiuse']].map(([k, t]) => `<button data-cs="${k}" aria-pressed="${CST === k}">${t}</button>`).join('');
+  const fc = cCli.value, L = COMP.filter(c => (!fc || c.clienteId === fc) && (CST === '' || (CST === 'aperte' ? c.stato !== 'chiusa' : c.stato === CST))).sort((a, b) => String(a.scadenzaAzione || '9999').localeCompare(String(b.scadenzaAzione || '9999')));
+  $('#comp').innerHTML = L.length ? L.map(c => `<tr class="click" data-comp="${esc(c.id)}"><td><b>${esc(nomeCli(Clienti.byId(c.clienteId)))}</b></td><td>${esc(c.tipo)}<div class="small muted mono">${esc(c.protocollo || '')}</div></td><td>${esc(c.annoImposta || '')}</td><td>${itDate(c.dataRicevimento)}</td><td class="small">${esc(c.anomalia || '')}</td><td class="num">${c.importo ? eur(c.importo) : ''}</td><td>${esc(c.azione || '')}${c.scadenzaAzione ? `<div class="small muted">entro ${itDate(c.scadenzaAzione)}</div>` : ''}</td><td><span class="pill ${c.stato === 'chiusa' ? 'ok' : c.stato === 'corso' ? 'acc' : 'warn'}">${c.stato === 'chiusa' ? 'Chiusa' : c.stato === 'corso' ? 'In corso' : 'Aperta'}</span></td></tr>`).join('')
+    : `<tr><td colspan="8"><div class="empty">Nessuna lettera di compliance.</div></td></tr>`;
+}
+function schedaComp(x) {
+  const nuovo = !x; x = x || { tipo: TIPI_C[0], annoImposta: String(+oggi().slice(0, 4) - 2), dataRicevimento: oggi(), azione: AZIONI[0], stato: 'aperta', clienteId: Clienti.attivo() || '' };
+  const d = dialogo({ titolo: nuovo ? 'Nuova lettera di compliance' : 'Lettera di compliance', html: `<div class="fg">
+    <label class="fld w2">Cliente<select data-k="clienteId"><option value="">—</option>${Clienti.tutti().map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}</option>`).join('')}</select></label>
+    <label class="fld w2">Tipo di comunicazione<select data-k="tipo">${opz(TIPI_C, x.tipo)}</select></label>
+    <label class="fld">Anno d’imposta<input data-k="annoImposta" class="mono"></label><label class="fld">Ricevuta il<input type="date" data-k="dataRicevimento"></label>
+    <label class="fld">Protocollo della comunicazione<input data-k="protocollo" class="mono"></label><label class="fld">Importo dell’anomalia<input data-k="importo" data-num class="mono"></label>
+    <label class="fld wa">Anomalia segnalata<textarea data-k="anomalia"></textarea></label>
+    <label class="fld w2">Azione<select data-k="azione">${opz(AZIONI, x.azione)}</select></label><label class="fld">Entro il<input type="date" data-k="scadenzaAzione"></label>
+    <label class="fld">Stato<select data-k="stato">${opz([['aperta', 'Aperta'], ['corso', 'In corso'], ['chiusa', 'Chiusa']], x.stato)}</select></label>
+    <label class="fld wa">Note e risposta<textarea data-k="note"></textarea></label></div>`, pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, x);
+  d.on('del', async () => { if (await conferma('Eliminare la comunicazione?', { si: 'Elimina', pericolo: true })) { await C_COMP.elimina(x.id); d.chiudi(); } });
+  d.on('ok', async () => { const o = { ...x, ...leggi(d.el) }; if (!o.clienteId) { d.msg('Scegli il cliente.', 'err'); return; } o.scad = o.stato !== 'chiusa' && o.scadenzaAzione ? [{ data: o.scadenzaAzione, titolo: `Compliance ${o.annoImposta}: ${o.azione}` }] : []; await C_COMP.salva(o); d.chiudi(); toast('Comunicazione salvata.'); });
+}
+
+/* ---------------- cassetto fiscale ---------------- */
+const SEZ = [['anag', 'Dati anagrafici e domicilio fiscale'], ['dich', 'Dichiarazioni presentate'], ['vers', 'Versamenti F24 e compensazioni'], ['cred', 'Crediti, rimborsi e utilizzi'], ['com', 'Comunicazioni e avvisi bonari'], ['fatt', 'Fatture e corrispettivi'], ['isa', 'Esiti ISA e lettere di compliance'], ['atti', 'Atti del registro e contratti di locazione'], ['imm', 'Immobili e dati catastali'], ['ruolo', 'Situazione debitoria (Agenzia Entrate-Riscossione)'], ['cu', 'CU ricevute e dati della precompilata']];
+const kCli = selCliente($('#k-cli'), { etichetta: 'Cliente', onChange: () => disegnaCass() });
+const prossimaVerifica = id => { const x = CASS.get(id); if (!x || !x.ultima) return '0000-00-00'; return addDays(x.ultima, +(x.freq || 90)); };
+function disegnaCass() {
+  const c = kCli.cliente(); if (!c) { $('#cass').innerHTML = '<div class="empty">Seleziona un cliente.</div>'; return; }
+  const x = CASS.get(c.id) || { sez: {}, freq: 90 };
+  $('#k-freq').value = String(x.freq || 90);
+  const dl = DEL.filter(z => z.clienteId === c.id && z.tipo === 'cassetto');
+  const att = dl.find(z => !z.revocata && (!z.dataScad || z.dataScad >= oggi()));
+  $('#k-del').innerHTML = att ? `Delega alla consultazione attiva${att.dataScad ? ` fino al ${itDate(att.dataScad)}` : ''}.` : `<span style="color:var(--warn)">Nessuna delega attiva alla consultazione del cassetto fiscale nel registro delle deleghe.</span>`;
+  $('#cass').innerHTML = `<div class="tw"><table class="t"><thead><tr><th>Sezione</th><th>Ultima verifica</th><th>Esito</th><th>Nota</th><th></th></tr></thead><tbody>${SEZ.map(([k, t]) => { const s = (x.sez || {})[k] || {}; return `<tr><td><b>${esc(t)}</b></td><td class="nowrap">${s.data ? itDate(s.data) : '<span class="muted">mai</span>'}</td>
+    <td><select data-ke="${k}">${opz([['', '—'], ['ok', 'Regolare'], ['anom', 'Anomalia'], ['att', 'Da approfondire']], s.esito)}</select></td><td style="min-width:240px"><input data-kn="${k}" value="${esc(s.nota || '')}"></td><td class="act"><button class="btn sm" data-kv="${k}">Verificata oggi</button></td></tr>`; }).join('')}</tbody></table></div>
+    <p class="note">Prossima verifica consigliata: <b>${itDate(prossimaVerifica(c.id)) || 'subito'}</b>.</p>`;
+  const R = Clienti.tutti().filter(z => z.stato !== 'cessata').map(z => ({ z, p: prossimaVerifica(z.id), an: Object.values((CASS.get(z.id) || {}).sez || {}).filter(s => s.esito === 'anom' || s.esito === 'att').length })).sort((a, b) => a.p.localeCompare(b.p));
+  $('#cass-tot').innerHTML = `<div class="tw"><table class="t"><thead><tr><th>Cliente</th><th>Ultima verifica completa</th><th>Prossima</th><th>Anomalie aperte</th></tr></thead><tbody>${R.map(({ z, p, an }) => { const v = CASS.get(z.id); return `<tr class="click" data-kc="${esc(z.id)}"><td>${esc(nomeCli(z))}</td><td>${v && v.ultima ? itDate(v.ultima) : '<span class="muted">mai</span>'}</td><td>${p === '0000-00-00' ? '<span class="pill warn">da fare</span>' : `<span class="${p <= oggi() ? 'pill warn' : ''}">${itDate(p)}</span>`}</td><td>${an ? `<span class="pill err">${an}</span>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+async function salvaCass(c, fn) {
+  const x = JSON.parse(JSON.stringify(CASS.get(c.id) || { sez: {}, freq: 90 })); x.sez = x.sez || {}; fn(x);
+  const ds = Object.values(x.sez).map(s => s.data).filter(Boolean); x.ultima = ds.length === SEZ.length ? ds.sort()[0] : (x.ultima || '');
+  x.scad = x.ultima ? [{ data: addDays(x.ultima, +(x.freq || 90)), titolo: 'Verifica periodica del cassetto fiscale' }] : [];
+  CASS.set(c.id, x); await C_CASS.salva({ ...x, id: c.id, clienteId: c.id }); disegnaCass(); kpi();
+}
+$('#cass').addEventListener('click', e => { const b = e.target.closest('[data-kv]'); const c = kCli.cliente(); if (b && c) salvaCass(c, x => { x.sez[b.dataset.kv] = { ...(x.sez[b.dataset.kv] || {}), data: oggi(), esito: (x.sez[b.dataset.kv] || {}).esito || 'ok' }; }); });
+$('#cass').addEventListener('change', e => { const c = kCli.cliente(); if (!c) return; const t = e.target; if (t.dataset.ke) salvaCass(c, x => { x.sez[t.dataset.ke] = { ...(x.sez[t.dataset.ke] || {}), esito: t.value, data: oggi() }; }); if (t.dataset.kn) salvaCass(c, x => { x.sez[t.dataset.kn] = { ...(x.sez[t.dataset.kn] || {}), nota: t.value.trim() }; }); });
+$('#k-tutto').onclick = () => { const c = kCli.cliente(); if (c) salvaCass(c, x => { for (const [k] of SEZ) x.sez[k] = { ...(x.sez[k] || {}), data: oggi(), esito: (x.sez[k] || {}).esito || 'ok' }; }); };
+$('#k-freq').onchange = () => { const c = kCli.cliente(); if (c) salvaCass(c, x => { x.freq = +$('#k-freq').value; }); };
+$('#cass-tot').addEventListener('click', e => { const r = e.target.closest('[data-kc]'); if (r) { kCli.value = r.dataset.kc; disegnaCass(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+
+/* ---------------- regole ---------------- */
+$('#info').innerHTML = `<h2>Regole applicate negli avvisi bonari</h2><div class="lm" style="max-width:820px">
+  <div><span>Termine di pagamento</span><span>60 giorni dal ricevimento; 90 giorni se la comunicazione arriva all’intermediario (comunicazioni elaborate dal 1° gennaio 2025); il termine è sospeso dal 1° agosto al 4 settembre</span></div>
+  <div><span>Sanzione per omesso versamento</span><span>25% per le violazioni dal 1° settembre 2024 (prima 30%)</span></div>
+  <div><span>Controllo automatico (36-bis, 54-bis)</span><span>sanzione ridotta a un terzo: 8,33% (10% per le violazioni precedenti)</span></div>
+  <div><span>Controllo formale (36-ter)</span><span>sanzione ridotta a due terzi: 16,67% (20% per le violazioni precedenti)</span></div>
+  <div><span>Rateazione</span><span>fino a 20 rate trimestrali per qualunque importo; prima rata nel termine di pagamento, le successive entro l’ultimo giorno di ciascun trimestre successivo, con gli interessi al 3,5% annuo (codice 9002)</span></div>
+  <div><span>Decadenza</span><span>mancato pagamento della prima rata o di una rata successiva oltre il termine della rata seguente: iscrizione a ruolo con sanzione piena</span></div></div>
+  <p class="note" style="margin-top:10px">La sanzione ridotta si calcola sulla sanzione piena delle righe; se la comunicazione indica già l’importo ridotto, scrivilo nel campo apposito e prevale sul calcolo. I codici tributo e il codice atto si riportano dalla comunicazione.</p>`;
+
+/* ---------------- eventi ---------------- */
+$('#b-atto').onclick = () => schedaAtto();
+$('#b-comp').onclick = () => schedaComp();
+$('#a-st').addEventListener('click', e => { const b = e.target.closest('[data-as]'); if (b) { AST = b.dataset.as; disegnaAtti(); } });
+$('#c-st').addEventListener('click', e => { const b = e.target.closest('[data-cs]'); if (b) { CST = b.dataset.cs; disegnaComp(); } });
+$('#a-q').addEventListener('input', disegnaAtti);
+document.addEventListener('click', e => { const a = e.target.closest('tr[data-atto]'); if (a) schedaAtto(ATTI.find(x => x.id === a.dataset.atto)); const c = e.target.closest('tr[data-comp]'); if (c) schedaComp(COMP.find(x => x.id === c.dataset.comp)); });
+$('#a-csv').onclick = () => csv(`avvisi-atti_${oggi()}.csv`, ['Cliente', 'Codice fiscale', 'Atto', 'Dichiarazione', 'Anno', 'Codice atto', 'Ricevuto', 'Termine', 'Imposta', 'Interessi', 'Sanzione', 'Totale', 'Rate', 'Stato'],
+  ATTI.map(a => { const c = Clienti.byId(a.clienteId), t = tot(a), s = scadAtto(a)[0]; return [nomeCli(c), c ? c.cf : '', TIPI[a.tipo]?.[0] || '', a.modello || '', a.annoImposta || '', a.codiceAtto || '', itDate(a.dataRicevimento), s ? itDate(s.data) : '', t.imp, t.int, t.sr, t.dov, a.nRate || 1, STATI_A[a.stato]?.[0] || '']; }));
+const T = SL.tabs($('#tabs'), t => { if (t === 'comp') disegnaComp(); else if (t === 'cass') disegnaCass(); else if (t === 'atti') disegnaAtti(); });
+const tutto = () => { kpi(); const t = T.attiva(); if (t === 'comp') disegnaComp(); else if (t === 'cass') disegnaCass(); else if (t === 'atti') disegnaAtti(); };
+C_ATTI.ascolta(L => { ATTI = L; tutto(); });
+C_COMP.ascolta(L => { COMP = L; tutto(); });
+C_CASS.ascolta(L => { CASS = new Map(L.map(x => [x.id, x])); tutto(); });
+C_DEL.ascolta(L => { DEL = L; if (T.attiva() === 'cass') disegnaCass(); });
+Clienti.onChange(tutto);
+window.SL_SOGGETTO = () => T.attiva() === 'cass' ? nomeCli(kCli.cliente()) : '';
+})();
+</script>

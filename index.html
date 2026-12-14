@@ -8,7 +8,7 @@
   --bg:#edf1f0; --panel:#fbfcfc; --ink:#14232a; --muted:#596a70; --line:#d1dadb; --soft:#e2e9e8;
   --rail:#13232a; --rail-ink:#e4edef; --rail-muted:#8ea3a9; --rail-line:#263941; --rail-hi:#1d333c;
   --acc:#0f5e6e; --acc-soft:#dbeaed; --on-acc:#ffffff;
-  --ord:#1f5d80; --semp:#5b4a8b; --forf:#1d6a59; --pf:#0b5d7a; --sp:#8a1d55; --sc:#0f5e6e; --enc:#5b4a8b; --irap:#9a5d14; --iva:#2c6e49; --lipe:#a23b2a; --f24:#3a3a5c; --xbrl:#7a3e1c; --prev:#3b4f8f;
+  --ord:#1f5d80; --semp:#5b4a8b; --forf:#1d6a59; --pf:#0b5d7a; --sp:#8a1d55; --sc:#0f5e6e; --enc:#5b4a8b; --irap:#9a5d14; --iva:#2c6e49; --lipe:#a23b2a; --f24:#3a3a5c; --xbrl:#7a3e1c; --prev:#3b4f8f; --giorn:#24527a; --mag:#6b5a1e; --dep:#8c4a2f; --cu:#4a5d23; --cred:#1e6b6b; --scad:#b04a12; --prot:#3d4f6b; --tel:#2f6f8f; --ade:#9b2335; --chk:#5a5f1f;
   --ok:#2c7a4b; --ok-soft:#dff0e6; --warn:#9a5d00; --warn-soft:#f8ecd6; --err:#b3261e; --err-soft:#f9e1df;
   --f-ui:"Archivo","Helvetica Neue",Arial,sans-serif;
   --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
@@ -17,13 +17,13 @@
   --bg:#0e171a; --panel:#152126; --ink:#e1eaec; --muted:#93a6ac; --line:#28393f; --soft:#1b2a30;
   --rail:#0a1215; --rail-ink:#e1eaec; --rail-muted:#7f949a; --rail-line:#1f3037; --rail-hi:#16262c;
   --acc:#6cc3d3; --acc-soft:#183a42; --on-acc:#08181c;
-  --ord:#6fb3da; --semp:#b3a2e8; --forf:#5dbea3; --pf:#5fb3d3; --sp:#e07aae; --sc:#6cc3d3; --enc:#c9b6f0; --irap:#e0a85a; --iva:#7cc59c; --lipe:#ec8f7e; --f24:#c8b46b; --xbrl:#e3a47c; --prev:#9fb1ea;
+  --ord:#6fb3da; --semp:#b3a2e8; --forf:#5dbea3; --pf:#5fb3d3; --sp:#e07aae; --sc:#6cc3d3; --enc:#c9b6f0; --irap:#e0a85a; --iva:#7cc59c; --lipe:#ec8f7e; --f24:#c8b46b; --xbrl:#e3a47c; --prev:#9fb1ea; --giorn:#7fb2dc; --mag:#d6c07a; --dep:#e39a7c; --cu:#a9c46f; --cred:#6fc7c7; --scad:#f0a070; --prot:#a3b5d6; --tel:#7cc0de; --ade:#f08a9a; --chk:#c8cd7a;
   --ok:#6cc893; --ok-soft:#173326; --warn:#f0b35a; --warn-soft:#352812; --err:#ff8a80; --err-soft:#3a1d1a; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0e171a; --panel:#152126; --ink:#e1eaec; --muted:#93a6ac; --line:#28393f; --soft:#1b2a30;
   --rail:#0a1215; --rail-ink:#e1eaec; --rail-muted:#7f949a; --rail-line:#1f3037; --rail-hi:#16262c;
   --acc:#6cc3d3; --acc-soft:#183a42; --on-acc:#08181c;
-  --ord:#6fb3da; --semp:#b3a2e8; --forf:#5dbea3; --pf:#5fb3d3; --sp:#e07aae; --sc:#6cc3d3; --enc:#c9b6f0; --irap:#e0a85a; --iva:#7cc59c; --lipe:#ec8f7e; --f24:#c8b46b; --xbrl:#e3a47c; --prev:#9fb1ea;
+  --ord:#6fb3da; --semp:#b3a2e8; --forf:#5dbea3; --pf:#5fb3d3; --sp:#e07aae; --sc:#6cc3d3; --enc:#c9b6f0; --irap:#e0a85a; --iva:#7cc59c; --lipe:#ec8f7e; --f24:#c8b46b; --xbrl:#e3a47c; --prev:#9fb1ea; --giorn:#7fb2dc; --mag:#d6c07a; --dep:#e39a7c; --cu:#a9c46f; --cred:#6fc7c7; --scad:#f0a070; --prot:#a3b5d6; --tel:#7cc0de; --ade:#f08a9a; --chk:#c8cd7a;
   --ok:#6cc893; --ok-soft:#173326; --warn:#f0b35a; --warn-soft:#352812; --err:#ff8a80; --err-soft:#3a1d1a; color-scheme:dark}
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -435,6 +435,7 @@ try{Object.assign(st,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
 const saveSt=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}};
 /* nomi delle variabili di colore usati da ciascuna app */
 const MAP={prev:['--accent','--accent-soft','--accent-ink'],ord:['--accent','--accent-soft','--accent-ink'],semp:['--accent','--accent-soft','--accent-ink'],forf:['--accent','--accent-soft','--accent-ink'],lipe:['--acc','--acc-soft','--on-acc'],shell:['--acc','--acc-soft','--on-acc'],sc:['--acc','--acc-soft','--on-acc'],enc:['--acc','--acc-soft','--on-acc'],irap:['--acc','--acc-soft','--on-acc'],iva:['--acc','--acc-soft','--on-acc'],sp:['--plum','--plum-soft','--on-plum']};
+['giorn','mag','dep','cu','cred','scad','prot','tel','ade','chk'].forEach(k=>{MAP[k]=['--acc','--acc-soft','--on-acc'];});
 function varsFor(app,dark){
   let v='';const c=COL[st.col],b=BG[st.bg];
   if(c&&c.L){const C=dark?c.D:c.L,m=MAP[app];v+=`${m[0]}:${C[0]};${m[1]}:${C[1]};${m[2]}:${C[2]};`;}
@@ -738,9 +739,9 @@ const ATECO_CORR="01.11.00:01.11.10,01.11.20,01.11.30,01.11.40;01.12.00:01.12.00
         b3.disabled = true;
         try {
           const dati = await A.leggiLocale(), n = A.conta(dati);
-          if (!n.clienti && !n.ord && !n.semp && !n.forf && !n.bil) { m('Nel browser di questo computer non ci sono dati da caricare.'); b3.disabled = false; return; }
+          if (!n.clienti && !n.ord && !n.semp && !n.forf && !n.bil && !n.mod) { m('Nel browser di questo computer non ci sono dati da caricare.'); b3.disabled = false; return; }
           await A.scrivi(dati, (i, tot) => m(`Caricamento: ${i} di ${tot}…`));
-          m(`Caricati nel cloud ${n.clienti} clienti, ${n.ord + n.semp} aziende in contabilità ordinaria e semplificata, ${n.forf} forfettari, ${n.reg} registrazioni e ${n.bil} bilanci XBRL.`);
+          m(`Caricati nel cloud ${n.clienti} clienti, ${n.ord + n.semp} aziende in contabilità ordinaria e semplificata, ${n.forf} forfettari, ${n.reg} registrazioni, ${n.bil} bilanci XBRL e ${n.mod} documenti dei moduli dello Studio.`);
           b3.textContent = 'Caricamento completato'; setTimeout(() => location.reload(), 2500);
         } catch (e) { m(`Caricamento interrotto: ${e.message || e}`); b3.disabled = false; }
       };
@@ -781,8 +782,11 @@ const MOD = [
   { id: 'ord', g: 'cont', code: 'CO', name: 'Contabilità Ordinaria', tab: 'Ordinaria', file: 'moduli/ordinaria.html', desc: 'Prima nota, IVA, LIPE, bilancio e trasferimento alle dichiarazioni' },
   { id: 'semp', g: 'cont', code: 'CS', name: 'Contabilità Semplificata', tab: 'Semplificata', file: 'moduli/semplificata.html', desc: 'Reddito per cassa, registri IVA, quadro RG' },
   { id: 'forf', g: 'cont', code: 'CF', name: 'Contabilità Forfettaria', tab: 'Forfettaria', file: 'moduli/forfettaria.html', desc: 'Ricavi e costi dei forfettari, quadri LM e RS' },
+  { id: 'giorn', g: 'cont', studio: 1, code: 'LG', name: 'Libro giornale', tab: 'Libro giornale', file: 'moduli/studio/libro-giornale.html', desc: 'Stampa autonoma con numerazione per anno, riporti e imposta di bollo' },
+  { id: 'mag', g: 'cont', studio: 1, code: 'MAG', name: 'Inventari e magazzino', tab: 'Magazzino', file: 'moduli/studio/magazzino.html', desc: 'Articoli, movimenti, giacenze, valorizzazione e libro degli inventari' },
   { id: 'xbrl', g: 'bil', code: 'XB', name: 'Bilancio XBRL', tab: 'Bilancio XBRL', file: 'moduli/bilancio-xbrl.html', desc: 'Bilancio abbreviato, nota integrativa e file per il deposito in CCIAA' },
   { id: 'prev', g: 'bil', code: 'PV', name: 'Previsionale al 31/12', tab: 'Previsionale', file: 'moduli/previsionale.html', desc: 'Conto economico dal gestionale, da Profis o da Blustring proiettato al 31/12, con imposte e netto' },
+  { id: 'dep', g: 'bil', studio: 1, code: 'DEP', name: 'Deposito bilancio CCIAA', tab: 'Deposito CCIAA', file: 'moduli/studio/deposito-cciaa.html', desc: 'Pratica completa: verbale, elenco soci, XBRL, dichiarazioni, termini e costi' },
   { id: 'pf', g: 'dic', anno: 2026, code: 'PF', name: 'Redditi PF 2026', tab: 'Redditi PF', file: 'moduli/2026/pf.html', input: '#jsonFile', desc: 'Persone fisiche' },
   { id: 'sp', g: 'dic', anno: 2026, code: 'SP', name: 'Redditi SP 2026', tab: 'Redditi SP', file: 'moduli/2026/sp.html', input: '#fileJson', desc: 'Società di persone' },
   { id: 'sc', g: 'dic', anno: 2026, code: 'SC', name: 'Redditi SC 2026', tab: 'Redditi SC', file: 'moduli/2026/sc.html', input: '#fileJson', desc: 'Società di capitali' },
@@ -790,7 +794,14 @@ const MOD = [
   { id: 'irap', g: 'dic', anno: 2026, code: 'IRAP', name: 'IRAP 2026', tab: 'IRAP', file: 'moduli/2026/irap.html', input: '#fileJson', desc: 'Valore della produzione' },
   { id: 'iva', g: 'dic', anno: 2026, code: 'IVA', name: 'IVA 2026', tab: 'IVA', file: 'moduli/2026/iva.html', input: '#fileJson', desc: 'Dichiarazione annuale' },
   { id: 'lipe', g: 'dic', anno: 2026, code: 'LIPE', name: 'LIPE 2026', tab: 'LIPE', file: 'moduli/2026/lipe.html', input: '#fileJson', xml: '#fileXml', desc: 'Liquidazioni periodiche IVA' },
-  { id: 'f24', g: 'ver', code: 'F24', name: 'Modello F24', tab: 'Modello F24', file: 'moduli/f24.html', desc: 'Deleghe, ravvedimento, file telematico' }
+  { id: 'f24', g: 'ver', code: 'F24', name: 'Modello F24', tab: 'Modello F24', file: 'moduli/f24.html', desc: 'Deleghe, ravvedimento, file telematico' },
+  { id: 'cred', g: 'ver', studio: 1, code: 'CRP', name: 'Crediti e perdite', tab: 'Crediti e perdite', file: 'moduli/studio/crediti-perdite.html', desc: 'Crediti d’imposta, compensazioni in F24 e perdite fiscali riportabili' },
+  { id: 'cu', g: 'sost', studio: 1, code: 'CU', name: 'CU e 770', tab: 'CU e 770', file: 'moduli/studio/cu-770.html', desc: 'Percipienti, compensi, ritenute, versamenti, CU e quadro ST' },
+  { id: 'scad', g: 'stu', studio: 1, code: 'SCA', name: 'Scadenziario', tab: 'Scadenziario', file: 'moduli/studio/scadenziario.html', desc: 'Adempimenti dello Studio per cliente, con stato e promemoria' },
+  { id: 'prot', g: 'stu', studio: 1, code: 'PRT', name: 'Protocollo e documenti', tab: 'Protocollo', file: 'moduli/studio/protocollo.html', desc: 'Registro di protocollo, fascicoli dei clienti e allegati' },
+  { id: 'tel', g: 'stu', studio: 1, code: 'TEL', name: 'Deleghe e invii telematici', tab: 'Deleghe e invii', file: 'moduli/studio/deleghe-invii.html', desc: 'Deleghe, invii, protocolli telematici, ricevute e impegni' },
+  { id: 'ade', g: 'stu', studio: 1, code: 'ADE', name: 'Controlli AdE', tab: 'Controlli AdE', file: 'moduli/studio/controlli-ade.html', desc: 'Avvisi bonari, lettere di compliance e cassetto fiscale' },
+  { id: 'chk', g: 'stu', studio: 1, code: 'CHK', name: 'Verifiche e ATECO', tab: 'Verifiche e ATECO', file: 'moduli/studio/verifiche-ateco.html', desc: 'Codice fiscale e partita IVA, controllo dell’anagrafica, catalogo ATECO 2025' }
 ];
 /* anni dei modelli presenti: LIPE e IVA periodica seguono l’anno solare, i dichiarativi l’anno del modello */
 const ANNI_DIC = [{ anno: 2026, periodo: 2025, stato: 'disponibile' }, { anno: 2027, periodo: 2026, stato: 'attesa' }];
@@ -868,6 +879,7 @@ const frames = {}; let cur = 'home';
 function renderNav() {
   const it = (id, code, tab, c, extra = '') => `<button type="button" class="it" data-go="${id}" style="--c:${c}" title="${esc(tab)}"${extra}><span class="k">${esc(code)}</span><span class="lb">${esc(tab)}</span>${frames[id] ? '<span class="dot" aria-hidden="true"></span>' : ''}</button>`;
   let h = `<div class="grp">Studio</div>` + PAGES.map(p => it(p.id, p.code, p.tab, p.c)).join('');
+  h += `<div class="grp">Adempimenti</div>` + MOD.filter(m => m.g === 'stu').map(m => it(m.id, m.code, m.tab, `var(--${m.id})`)).join('');
   h += `<div class="grp">Contabilità</div>` + MOD.filter(m => m.g === 'cont').map(m => it(m.id, m.code, m.tab, `var(--${m.id})`)).join('');
   h += `<div class="grp">Bilancio</div>` + MOD.filter(m => m.g === 'bil').map(m => it(m.id, m.code, m.tab, `var(--${m.id})`)).join('');
   for (const a of ANNI_DIC) {
@@ -875,6 +887,7 @@ function renderNav() {
     const ms = MOD.filter(m => m.g === 'dic' && m.anno === a.anno);
     h += ms.length ? ms.map(m => it(m.id, m.code, m.tab, `var(--${m.id})`)).join('') : it('next' + a.anno, String(a.anno), 'Modelli in arrivo', 'var(--rail-muted)', ' disabled');
   }
+  h += `<div class="grp">Sostituti d’imposta</div>` + MOD.filter(m => m.g === 'sost').map(m => it(m.id, m.code, m.tab, `var(--${m.id})`)).join('');
   h += `<div class="grp">Versamenti</div>` + MOD.filter(m => m.g === 'ver').map(m => it(m.id, m.code, m.tab, `var(--${m.id})`)).join('');
   $('#nav').innerHTML = h;
   $$('#nav [data-go]').forEach(b => { if (b.dataset.go === cur) b.setAttribute('aria-current', 'page'); });
@@ -890,6 +903,7 @@ function pronto(id, f) {
     if (id === 'ord' || id === 'semp' || id === 'forf') return typeof w.portaleSeleziona === 'function';
     if (id === 'prev') return typeof w.prevCliente === 'function';
     if (id === 'f24') return true;
+    if (modDi(id) && modDi(id).studio) return w.STUDIO_PRONTO === true;
     return typeof w.suiteF24Payload !== 'undefined';
   } catch (e) { return true; }
 }
@@ -942,6 +956,7 @@ window.addEventListener('hashchange', () => { const h = location.hash.slice(1); 
 /* ---------------- ponte dichiarazione → F24 (come nella Suite Dichiarazioni) ---------------- */
 window.SUITE = {
   openByIndex(i) { const id = NAV[i]; if (id) show(id); },
+  apri(id) { if (NAV.includes(id)) show(id); },
   async sendF24(app) {
     const r = frames[app]; if (!r || !r.loaded) { toast('Attendere il caricamento della dichiarazione.'); return; }
     let p = null; try { p = r.el.contentWindow.suiteF24Payload(); } catch (e) { console.error(e); toast('Dati dei versamenti non disponibili: completare il calcolo della dichiarazione.'); return; }
@@ -1213,8 +1228,9 @@ async function applicaAttivo(id) {
 /* ======================= SCRIVANIA ======================= */
 function daysTo(iso) { const p = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)); return Math.round((p(iso) - p(todayIso())) / 86400000); }
 const SCADENZE = [
-  ['Secondo o unico acconto imposte 2026', '2026-11-30'], ['LIPE III trimestre 2026', '2026-11-30'], ['Acconto IVA 2026', '2026-12-28'],
-  ['LIPE IV trimestre 2026', '2027-03-02'], ['Saldo IVA 2026', '2027-03-16'], ['Dichiarazione IVA 2027', '2027-04-30']
+  ['Secondo o unico acconto imposte 2026', '2026-11-30'], ['LIPE III trimestre 2026', '2026-11-30'], ['Versamenti di novembre (IVA, ritenute, contributi)', '2026-12-16'], ['Acconto IVA 2026', '2026-12-28'],
+  ['Versamenti di dicembre (IVA, ritenute, contributi)', '2027-01-18'], ['Versamenti di gennaio (IVA, ritenute, contributi)', '2027-02-16'], ['LIPE IV trimestre 2026', '2027-03-01'],
+  ['Saldo IVA 2026 e CU 2027 di dipendenti e occasionali', '2027-03-16'], ['Dichiarazione IVA 2027 e CU 2027 di lavoro autonomo', '2027-04-30']
 ];
 function renderDues() {
   const L = SCADENZE.map(([w, d]) => [w, d, daysTo(d)]).filter(x => x[2] >= -3).slice(0, 4);
@@ -1237,10 +1253,11 @@ async function renderHome() {
   const cnt = { ord: md.ord.length, semp: md.semp.length, forf: md.forf.length, f24: md.f24.length }; for (const k in md.dic) cnt[k] = md.dic[k].length;
   const card = m => `<button type="button" class="mod" data-go="${m.id}" style="--c:var(--${m.id})"><span class="k">${esc(m.code)}</span><span><b>${esc(m.name)}</b><small>${esc(m.desc)}</small></span><span class="n">${cnt[m.id] ?? ''}</span></button>`;
   $('#mods').innerHTML =
-    `<div class="mg"><h3>Contabilità</h3>${MOD.filter(m => m.g === 'cont').map(card).join('')}<h3 style="margin-top:8px">Bilancio</h3>${MOD.filter(m => m.g === 'bil').map(card).join('')}<h3 style="margin-top:8px">Versamenti</h3>${MOD.filter(m => m.g === 'ver').map(card).join('')}</div>` +
+    `<div class="mg"><h3>Contabilità</h3>${MOD.filter(m => m.g === 'cont').map(card).join('')}<h3 style="margin-top:8px">Bilancio</h3>${MOD.filter(m => m.g === 'bil').map(card).join('')}<h3 style="margin-top:8px">Sostituti d’imposta</h3>${MOD.filter(m => m.g === 'sost').map(card).join('')}<h3 style="margin-top:8px">Versamenti</h3>${MOD.filter(m => m.g === 'ver').map(card).join('')}</div>` +
     `<div class="mg"><h3>Dichiarazioni 2026 <em>periodo d’imposta 2025</em></h3>${MOD.filter(m => m.g === 'dic' && ['pf', 'sp', 'sc', 'enc'].includes(m.id)).map(card).join('')}</div>` +
     `<div class="mg"><h3>IVA e IRAP 2026</h3>${MOD.filter(m => m.g === 'dic' && ['irap', 'iva', 'lipe'].includes(m.id)).map(card).join('')}
-      <div class="mod next" aria-disabled="true" style="--c:var(--muted)"><span class="k">2027</span><span><b>Dichiarazioni 2027</b><small>Periodo d’imposta 2026: si aggiungono quando escono i modelli</small></span><span></span></div></div>`;
+      <div class="mod next" aria-disabled="true" style="--c:var(--muted)"><span class="k">2027</span><span><b>Dichiarazioni 2027</b><small>Periodo d’imposta 2026: si aggiungono quando escono i modelli</small></span><span></span></div></div>` +
+    `<div class="mg"><h3>Adempimenti dello Studio</h3>${MOD.filter(m => m.g === 'stu').map(card).join('')}</div>`;
   /* scadenzario F24 */
   const t = todayIso();
   const upn = md.f24.filter(x => x.scad && x.scad >= t).sort((a, b) => a.scad.localeCompare(b.scad));
@@ -1709,6 +1726,68 @@ async function contoEconomicoDa(regime, idCli, opz) {
 }
 
 
+/* ======================= LIBRO GIORNALE E SALDI DAI MODULI DI CONTABILITÀ =======================
+   La funzione qui sotto non gira nel portale: si inietta nel modulo di contabilità (ordinaria o semplificata), dove legge
+   registrazioni, piano dei conti e conti dell'azienda con le stesse regole di portaleContoEconomico. */
+function __giornaleIniettato(rif, opz) {
+  return (async () => {
+    opz = opz || {};
+    if (!S.aziende || !S.aziende.length) return { errore: 'archivio-vuoto' };
+    const cf = String(rif.cf || '').toUpperCase().replace(/\s/g, ''), pi = soloCifre(rif.piva || '');
+    const sempl = typeof SEMPL !== 'undefined' && SEMPL, idRif = sempl ? rif.sempId : rif.ordId;
+    const a = S.aziende.find(x => idRif && x.id === idRif)
+      || S.aziende.find(x => (cf && String(x.cf || '').toUpperCase() === cf) || (pi && soloCifre(x.piva) === pi) || (cf && /^\d{11}$/.test(cf) && soloCifre(x.piva) === cf));
+    if (!a) return { errore: 'non-presente' };
+    const anno = Number(opz.anno) || S.anno;
+    window.portaleSeleziona(rif);
+    let regs = [];
+    if (S.db) {
+      const leggi = async q => { const s = await q.get(); return s.docs.map(d => ({ id: d.id, ...d.data() })); };
+      const base = () => S.db.collection('registrazioni').where('aziendaId', '==', a.id).where('anno', '==', anno);
+      for (let t = 1; t <= 4; t++) {
+        const parte = await leggi(base().where('trim', '==', t).limit(1000));
+        if (parte.length >= 1000) { for (let m = t * 3 - 2; m <= t * 3; m++) regs.push(...await leggi(base().where('mese', '==', m).limit(1000))); }
+        else regs.push(...parte);
+      }
+      regs = [...new Map(regs.map(r => [r.id, r])).values()];
+    } else regs = lsLoad().registrazioni.filter(x => x.aziendaId === a.id && x.anno === anno);
+    for (let i = 0; i < 30 && S.aziendaId !== a.id; i++) await new Promise(r => setTimeout(r, 100));
+    await new Promise(r => setTimeout(r, 300));
+    const info = c => conto(c) || contiAzienda(a).get(c) || null;
+    const tipo = c => { const x = info(c); const v = x ? (x.vd || x.va || '') : ''; return v ? TIPO_VOCE(v) : ''; };
+    const ord = r => (r.causale === 'AP' ? '0' : r.causale === 'CHI' ? '2' : '1');
+    regs.sort((x, y) => String(x.dataReg || '').localeCompare(String(y.dataReg || '')) || ord(x).localeCompare(ord(y)) || String(x.creato || '').localeCompare(String(y.creato || '')) || String(x.id).localeCompare(String(y.id)));
+    const cau = typeof CAUSALI !== 'undefined' ? CAUSALI : {};
+    const out = regs.filter(r => r.dataReg).map(r => ({ id: r.id, data: r.dataReg, dataDoc: r.dataDoc || '', numDoc: r.numDoc || '', causale: r.causale || '', causaleDesc: cau[r.causale] || r.causale || '', descr: r.descr || '', anag: r.anagNome || '',
+      righe: (r.righe || []).filter(x => (Number(x.dare) || 0) || (Number(x.avere) || 0)).map(x => ({ conto: x.conto || '', desc: (info(x.conto) || {}).d || x.dconto || '', nota: x.descr || x.desc || '', dare: Math.round((Number(x.dare) || 0) * 100) / 100, avere: Math.round((Number(x.avere) || 0) * 100) / 100 })) }));
+    const saldi = new Map();
+    for (const r of regs) { if (!r.dataReg || (opz.al && r.dataReg > opz.al) || (opz.senzaChiusura && r.causale === 'CHI')) continue; for (const x of r.righe || []) { const e = saldi.get(x.conto) || { d: 0, a: 0 }; e.d += Number(x.dare) || 0; e.a += Number(x.avere) || 0; saldi.set(x.conto, e); } }
+    const conti = [...saldi].map(([c, e]) => ({ conto: c, desc: (info(c) || {}).d || c, tipo: tipo(c), dare: Math.round(e.d * 100) / 100, avere: Math.round(e.a * 100) / 100 })).sort((x, y) => cmpCodici(x.conto, y.conto));
+    const sede = [a.sedeIndirizzo, [a.sedeCap, a.sedeComune].filter(Boolean).join(' ') + (a.sedeProv ? ` (${a.sedeProv})` : '')].map(x => String(x || '').trim()).filter(Boolean).join(' - ');
+    return JSON.parse(JSON.stringify({ regime: sempl ? 'semp' : 'ord', anno, azienda: { den: a.denominazione || '', cf: String(a.cf || '').toUpperCase(), piva: soloCifre(a.piva), sede, forma: a.forma || '' }, registrazioni: out, conti }));
+  })();
+}
+async function giornaleDa(regime, idCli, opz) {
+  const modId = regime === 'semp' ? 'semp' : 'ord', m = modDi(modId);
+  const c = CLIENTI.find(x => x.id === idCli);
+  if (!c) return { errore: 'Cliente non trovato nell’anagrafica dello Studio.' };
+  try { await ensureFrame(modId); } catch (e) { return { errore: `Impossibile aprire ${m.name}.` }; }
+  const w = frames[modId].el.contentWindow;
+  if (!w || typeof w.portaleSeleziona !== 'function') return { errore: `${m.name} non è pronta: riprova tra qualche secondo.` };
+  let fn = w.portaleGiornale;
+  if (typeof fn !== 'function') { try { fn = w.__portaleGiornale || (w.__portaleGiornale = w.eval('(' + __giornaleIniettato.toString() + ')')); } catch (e) { return { errore: `Lettura delle registrazioni non riuscita (${e.message || e}).` }; } }
+  const rif = { cf: c.cf, piva: c.piva, ordId: c.ordId, sempId: c.sempId, forfId: c.forfId };
+  let r = null;
+  for (let i = 0; i < 20; i++) {
+    try { r = await fn(rif, opz || {}); } catch (e) { r = { errore: e && e.message ? e.message : String(e) }; }
+    if (!r || (r.errore !== 'archivio-vuoto' && r.errore !== 'non-presente')) break;
+    await new Promise(res => setTimeout(res, 300));
+  }
+  applicato[modId] = undefined;
+  if (r && (r.errore === 'archivio-vuoto' || r.errore === 'non-presente')) r = { errore: `${nomeCli(c)} non è in ${m.name}: attivalo dalla scheda del cliente o scegli l’altra contabilità.` };
+  return JSON.parse(JSON.stringify(r || { errore: 'Nessuna risposta dal modulo di contabilità.' }));
+}
+
 /* ======================= DATI ANAGRAFICI PER IL BILANCIO XBRL ======================= */
 const FORMA_XBRL = { SRL: "SOCIETA' A RESPONSABILITA' LIMITATA", SRLS: "SOCIETA' A RESPONSABILITA' LIMITATA SEMPLIFICATA", SPA: "SOCIETA' PER AZIONI", SAPA: "SOCIETA' IN ACCOMANDITA PER AZIONI", COOP: "SOCIETA' COOPERATIVA", SNC: "SOCIETA' IN NOME COLLETTIVO", SAS: "SOCIETA' IN ACCOMANDITA SEMPLICE", SS: "SOCIETA' SEMPLICE" };
 function anagraficaXbrl(c) {
@@ -1740,6 +1819,12 @@ window.PORTALE = {
   regimeCliente: id => { const c = CLIENTI.find(x => x.id === id); return c ? regimeDi(c) : ''; },
   nomeCliente: id => nomeCli(CLIENTI.find(x => x.id === id)),
   contoEconomico: (regime, idCli, opz) => contoEconomicoDa(regime, idCli, opz),
+  /* moduli dello Studio */
+  giornale: (regime, idCli, opz) => giornaleDa(regime, idCli, opz),
+  studio: () => ({ ...STUDIO }),
+  apriCliente: id => { show('clienti'); apriScheda(id); },
+  apriModulo: id => show(id),
+  aggiornaCliente: async (id, patch) => { const c = CLIENTI.find(x => x.id === id); if (!c) throw new Error('cliente non trovato'); const n = { ...c, ...JSON.parse(JSON.stringify(patch || {})), aggiornato: new Date().toISOString() }; await cliPut(n); MD = null; aggiorna(); return true; },
   /* dati anagrafici del cliente (dal codice fiscale o dalla partita IVA, altrimenti il cliente attivo) per il Bilancio XBRL */
   anagraficaXbrl: cf => { if (cf === '-') return null; const k = up(cf || '').replace(/[^A-Z0-9]/g, ''); const c = k ? CLIENTI.find(x => chiavi(x).includes(k)) : CLIENTI.find(x => x.id === ATTIVO); return c ? anagraficaXbrl(c) : null; },
   toast,
@@ -1888,6 +1973,38 @@ const ARCH_LS = { ord: 'sandalia-ordinaria-v1', semp: 'sandalia-semplificata-v1'
 const ARCH_COLL = { ord: ['aziende', 'anagrafiche', 'registrazioni', 'pdc'], semp: ['aziende', 'anagrafiche', 'registrazioni', 'pdc'], forf: ['clienti', 'registrazioni'] };
 const FORF_INT_LS = 'sandalia-forfettaria-intermediario';
 const XBRL_LS = 'sandalia-bilanci-xbrl-v1';
+/* moduli dello Studio: raccolte nel cloud (prefisso del modulo) o archivio IndexedDB «sandalia-studio» del browser */
+const STUDIO_COLL = { scad: ['stati', 'personali', 'profili'], prot: ['registro', 'allegati'], tel: ['deleghe', 'invii'], ade: ['atti', 'compliance', 'cassetto'],
+  cred: ['crediti', 'perdite', 'profili'], cu: ['percipienti', 'compensi', 'versamenti'], giorn: ['stampe'], mag: ['articoli', 'movimenti', 'conte'], dep: ['pratiche'], chk: ['verifiche'] };
+function idbStudio() {
+  return new Promise(ok => { try { const r = indexedDB.open('sandalia-studio', 1); r.onupgradeneeded = () => { const st = r.result.createObjectStore('docs', { keyPath: 'k' }); st.createIndex('c', 'c'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); } catch (e) { ok(null); } });
+}
+async function studioLeggi() {
+  const out = {};
+  if (DBNS) {
+    for (const [app, cs] of Object.entries(STUDIO_COLL)) for (const c of cs) {
+      try { const sn = await DBNS.collection(app + '_' + c).get(); const L = sn.docs.map(d => ({ ...d.data(), id: d.id })); if (L.length) (out[app] = out[app] || {})[c] = L; } catch (e) {}
+    }
+    return out;
+  }
+  const db = await idbStudio(); if (!db) return out;
+  const tutti = await new Promise(ok => { try { const q = db.transaction('docs').objectStore('docs').getAll(); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); } catch (e) { ok([]); } });
+  for (const r of tutti) { const [app, c] = String(r.c).split('/'); if (!STUDIO_COLL[app]) continue; ((out[app] = out[app] || {})[c] = out[app][c] || []).push({ ...r.d, id: r.id }); }
+  return out;
+}
+const contaStudio = M => Object.values(M || {}).reduce((t, o) => t + Object.values(o || {}).reduce((x, l) => x + (l || []).length, 0), 0);
+async function studioScrivi(M, avanza) {
+  const lav = [];
+  for (const [app, o] of Object.entries(M || {})) if (STUDIO_COLL[app]) for (const [c, L] of Object.entries(o || {})) for (const x of L || []) if (x && x.id) lav.push([app, c, x]);
+  if (!lav.length) return;
+  if (DBNS) {
+    let n = 0;
+    for (const [app, c, x] of lav) { const { id, ...body } = x, v = dbPulito(body); await dbRiprova(() => DBNS.collection(app + '_' + c).doc(id).set(v)); if (++n % 10 === 0 || n === lav.length) avanza(n, lav.length); }
+    return;
+  }
+  const db = await idbStudio(); if (!db) throw new Error('archivio del browser non disponibile');
+  await new Promise((ok, ko) => { const t = db.transaction('docs', 'readwrite'), st = t.objectStore('docs'); for (const [app, c, x] of lav) { const { id, ...d } = x; st.put({ k: `${app}/${c}/${id}`, c: `${app}/${c}`, id, d }); } t.oncomplete = ok; t.onerror = () => ko(t.error); t.onabort = () => ko(t.error || new Error('spazio del browser esaurito')); });
+}
 async function dbTutti(nome, filtri) {
   let q = DBNS.collection(nome); for (const [f, v] of filtri || []) q = q.where(f, '==', v);
   const s = await q.limit(1000).get(); return s.docs.map(d => ({ ...d.data(), id: d.id }));
@@ -1916,6 +2033,7 @@ async function leggiArchivio() {
       A.contabilita[m] = C;
     }
     try { A.bilanci = await dbTutti('xbrl_bilanci'); } catch (e) { A.bilanci = []; }
+    try { A.studio_moduli = await studioLeggi(); } catch (e) { A.studio_moduli = {}; }
   } else {
     A.clienti = Object.values(ls(LS_CLI) || {}); A.studio = ls(LS_STUDIO) || {};
     for (const m of ['ord', 'semp', 'forf']) {
@@ -1924,11 +2042,12 @@ async function leggiArchivio() {
       else A.contabilita[m] = { aziende: (d.aziende || []).filter(x => !x.esempio), anagrafiche: d.anagrafiche || [], registrazioni: d.registrazioni || [], pdc: d.pdc || [] };
     }
     A.bilanci = (ls(XBRL_LS) || {}).bilanci || [];
+    try { A.studio_moduli = await studioLeggi(); } catch (e) { A.studio_moduli = {}; }
   }
   return A;
 }
 const contaArchivio = A => ({ clienti: (A.clienti || []).length, ord: (A.contabilita?.ord?.aziende || []).length, semp: (A.contabilita?.semp?.aziende || []).length, forf: (A.contabilita?.forf?.clienti || []).length,
-  reg: ['ord', 'semp', 'forf'].reduce((t, m) => t + (A.contabilita?.[m]?.registrazioni || []).length, 0), bil: (A.bilanci || []).length });
+  reg: ['ord', 'semp', 'forf'].reduce((t, m) => t + (A.contabilita?.[m]?.registrazioni || []).length, 0), bil: (A.bilanci || []).length, mod: contaStudio(A.studio_moduli) });
 async function scriviArchivio(A, avanza) {
   const unisci = (lista, nuovi) => { const m = new Map((lista || []).map(x => [x.id, x])); for (const x of nuovi || []) if (x && x.id) m.set(x.id, x); return [...m.values()]; };
   if (DBNS) {
@@ -1946,6 +2065,7 @@ async function scriviArchivio(A, avanza) {
       if (++n % 10 === 0 || n === lavori.length) avanza(n, lavori.length);
     }
     if (A.studio && Object.keys(A.studio).length && !(STUDIO && STUDIO.intCf)) await DBNS.collection('pt_impostazioni').doc('studio').set(dbPulito(A.studio));
+    await studioScrivi(A.studio_moduli, avanza);
     const fi = A.contabilita?.forf?.intermediario; if (fi && Object.keys(fi).length) { try { const d = await DBNS.collection('forf_impostazioni').doc('studio').get(); if (!d.exists) await DBNS.collection('forf_impostazioni').doc('studio').set(dbPulito(fi)); } catch (e) {} }
   } else {
     const cli = ls(LS_CLI) || {}; for (const c of A.clienti || []) if (c && c.id) cli[c.id] = c;
@@ -1965,6 +2085,7 @@ async function scriviArchivio(A, avanza) {
       if (F.intermediario && Object.keys(F.intermediario).length && !ls(FORF_INT_LS)) lsSet(FORF_INT_LS, F.intermediario);
     }
     if ((A.bilanci || []).length) { const d = ls(XBRL_LS) || { bilanci: [] }; d.bilanci = unisci(d.bilanci, A.bilanci); if (!lsSet(XBRL_LS, d)) throw new Error('spazio del browser esaurito'); }
+    await studioScrivi(A.studio_moduli, () => {});
     avanza(1, 1);
   }
 }
@@ -1974,7 +2095,7 @@ $('#arch-esporta').addEventListener('click', async () => {
     const A = await leggiArchivio(), n = contaArchivio(A), nome = `archivio-sandalia_${new Date().toISOString().slice(0, 10)}.json`, testo = JSON.stringify(A);
     if (window.SUITE_DL) await window.SUITE_DL.save({ filename: nome, data: testo });
     else { const u = URL.createObjectURL(new Blob([testo], { type: 'application/json' })), a = document.createElement('a'); a.href = u; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000); }
-    msg.className = 'msg ok'; msg.textContent = `Archivio esportato: ${n.clienti} clienti, ${n.ord + n.semp} aziende in contabilità ordinaria e semplificata, ${n.forf} forfettari, ${n.reg} registrazioni, ${n.bil} bilanci XBRL. Il file contiene dati personali e contabili: conservalo con cura.`;
+    msg.className = 'msg ok'; msg.textContent = `Archivio esportato: ${n.clienti} clienti, ${n.ord + n.semp} aziende in contabilità ordinaria e semplificata, ${n.forf} forfettari, ${n.reg} registrazioni, ${n.bil} bilanci XBRL, ${n.mod} documenti dei moduli dello Studio. Il file contiene dati personali e contabili: conservalo con cura.`;
   } catch (e) { msg.className = 'msg err'; msg.textContent = e && e.code === 'declined' ? 'Salvataggio annullato.' : `Esportazione non riuscita${e && e.code ? ' (codice ' + e.code + ')' : ''}.`; }
   b.disabled = false;
 });
@@ -1998,7 +2119,7 @@ $('#arch-file').addEventListener('change', async e => {
     if (arch.length) {
       const [f, A] = arch[0], n = contaArchivio(A); ARCH_PEND = A;
       $('#arch-importa').textContent = 'Conferma l’importazione';
-      msg.className = 'msg'; msg.textContent = `${f.name}: ${n.clienti} clienti, ${n.ord + n.semp} aziende in contabilità, ${n.forf} forfettari, ${n.reg} registrazioni, ${n.bil} bilanci XBRL (${A.origine || ''}, esportato il ${new Date(A.esportato).toLocaleString('it-IT')}). I dati con lo stesso identificativo vengono sostituiti, gli altri restano. Premi «Conferma l’importazione».`;
+      msg.className = 'msg'; msg.textContent = `${f.name}: ${n.clienti} clienti, ${n.ord + n.semp} aziende in contabilità, ${n.forf} forfettari, ${n.reg} registrazioni, ${n.bil} bilanci XBRL, ${n.mod} documenti dei moduli dello Studio (${A.origine || ''}, esportato il ${new Date(A.esportato).toLocaleString('it-IT')}). I dati con lo stesso identificativo vengono sostituiti, gli altri restano. Premi «Conferma l’importazione».`;
       setTimeout(() => { if (ARCH_PEND === A) { ARCH_PEND = null; $('#arch-importa').textContent = 'Importa archivio'; } }, 30000);
       return;
     }

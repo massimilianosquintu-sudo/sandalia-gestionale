@@ -1,0 +1,238 @@
+<!--@app tel-->
+<!--@titolo Deleghe e invii telematici-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Adempimenti dello Studio</p><h1>Deleghe e invii telematici</h1>
+        <p class="lead">Registro delle deleghe dei clienti, degli invii telematici con protocollo ed esito, delle ricevute e degli impegni alla trasmissione. Le ricevute in PDF si leggono da sole: protocollo, data, codice fiscale ed esito.</p></div>
+      <div class="row no-print"><button class="btn" id="b-ric">Carica ricevute PDF</button><button class="btn pri" id="b-invio">Nuovo invio</button><button class="btn pri" id="b-delega">Nuova delega</button></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="invii">Invii e ricevute<span class="c" id="c-inv"></span></button><button data-tab="deleghe">Deleghe<span class="c" id="c-del"></span></button><button data-tab="impegni">Registro degli impegni</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="kpis" id="kpi"></div>
+  <section data-pane="invii" class="card">
+    <div class="tools"><label class="small muted">Anno di invio <select id="i-anno"></select></label><div id="i-cli"></div><select id="i-ad" aria-label="Adempimento"></select><div class="seg" id="i-es"></div><input class="srch" id="i-q" type="search" placeholder="Cerca protocollo, cliente, file"><button class="btn sm" id="i-csv">Esporta Excel</button></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Data invio</th><th>Cliente</th><th>Adempimento</th><th>Protocollo telematico</th><th>Esito</th><th>Ricevuta</th><th>Consegna al cliente</th></tr></thead><tbody id="invii"></tbody></table></div>
+  </section>
+  <section data-pane="deleghe" class="card" hidden>
+    <div class="tools"><div id="d-cli"></div><div class="seg" id="d-st"></div><button class="btn sm" id="d-csv">Esporta Excel</button></div>
+    <div class="tw tall"><table class="t"><thead><tr><th>Cliente</th><th>Delega</th><th>Ente</th><th>Conferita il</th><th>Scade il</th><th>Stato</th><th>Note</th></tr></thead><tbody id="deleghe"></tbody></table></div>
+  </section>
+  <section data-pane="impegni" class="card" hidden>
+    <div class="row sp"><div><h2>Registro degli impegni alla trasmissione</h2><p class="sub">Dichiarazioni d’impegno a trasmettere in via telematica rilasciate ai clienti, con numero progressivo annuale.</p></div><div class="row"><label class="small muted">Anno <select id="g-anno"></select></label><button class="btn" id="g-stampa">Stampa</button><button class="btn" id="g-word">Word</button></div></div>
+    <div id="impegni"></div>
+  </section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, oggi, itDate, addDays, addMonths, giorni, quando, pad, coll, Clienti, nomeCli, selCliente, dialogo, conferma, leggi, scrivi, opz, toast, csv, scarica, leggiFile, documento, word, proroga, up } = SL;
+await SL.avvia();
+const C_INV = coll('invii'), C_DEL = coll('deleghe');
+let INV = [], DEL = [];
+const ADEMPIMENTI = ['Redditi PF', 'Redditi SP', 'Redditi SC', 'Redditi ENC', 'IRAP', 'Dichiarazione IVA', 'LIPE', '770', 'Certificazione Unica', 'Modello F24', '730', 'Intrastat', 'Dichiarazione IMU', 'Esterometro / dati fatture', 'Deposito bilancio CCIAA', 'Pratica ComUnica / CCIAA', 'Istanza o comunicazione AdE', 'Altro'];
+const ESITI = { attesa: ['In attesa di ricevuta', ''], ok: ['Accettata', 'ok'], segn: ['Accettata con segnalazioni', 'warn'], scarto: ['Scartata', 'err'], annullata: ['Annullata / sostituita', ''] };
+const TIPI_DEL = [
+  ['cassetto', 'Consultazione del cassetto fiscale', 'Agenzia delle Entrate', 48],
+  ['fatture', 'Fatturazione elettronica e corrispettivi', 'Agenzia delle Entrate', 48],
+  ['f24', 'Versamenti F24 con addebito sul conto del cliente', 'Agenzia delle Entrate', 0],
+  ['precomp', 'Dichiarazione precompilata (730)', 'Agenzia delle Entrate', 0],
+  ['inps', 'Servizi INPS e cassetto previdenziale', 'INPS', 0],
+  ['cciaa', 'Procura speciale per pratiche al Registro imprese', 'Camera di commercio', 0],
+  ['incarico', 'Incarico professionale / mandato', 'Studio', 12],
+  ['av', 'Adeguata verifica antiriciclaggio', 'Studio', 12],
+  ['altro', 'Altra delega', 'Altro', 0]
+];
+const tipoDel = k => TIPI_DEL.find(x => x[0] === k) || TIPI_DEL[TIPI_DEL.length - 1];
+const statoDel = d => d.revocata ? ['Revocata', ''] : d.attesa ? ['In attesa di attivazione', 'warn'] : d.dataScad && d.dataScad < oggi() ? ['Scaduta', 'err'] : d.dataScad && giorni(oggi(), d.dataScad) <= 60 ? ['In scadenza', 'warn'] : ['Attiva', 'ok'];
+const yy = +oggi().slice(0, 4);
+
+/* ---------------- KPI ---------------- */
+function kpi() {
+  const sc = INV.filter(i => i.esito === 'scarto'), att = INV.filter(i => i.esito === 'attesa'), cons = INV.filter(i => ['ok', 'segn'].includes(i.esito) && !i.consegna);
+  const dsc = DEL.filter(d => !d.revocata && d.dataScad && giorni(oggi(), d.dataScad) <= 60);
+  $('#kpi').innerHTML = `<div class="kpi ${sc.length ? 'err' : 'ok'}"><span class="l">Invii scartati</span><span class="v">${sc.length}</span><span class="s">da ritrasmettere</span></div>
+   <div class="kpi ${att.length ? 'warn' : ''}"><span class="l">In attesa di ricevuta</span><span class="v">${att.length}</span><span class="s">invii senza esito</span></div>
+   <div class="kpi"><span class="l">Da consegnare al cliente</span><span class="v">${cons.length}</span><span class="s">copia della dichiarazione e ricevuta</span></div>
+   <div class="kpi ${dsc.length ? 'warn' : ''}"><span class="l">Deleghe scadute o in scadenza</span><span class="v">${dsc.length}</span><span class="s">nei prossimi 60 giorni</span></div>`;
+  $('#c-inv').textContent = sc.length || ''; $('#c-inv').className = 'c' + (sc.length ? ' hot' : '');
+  $('#c-del').textContent = dsc.length || ''; $('#c-del').className = 'c' + (dsc.length ? ' hot' : '');
+}
+
+/* ---------------- invii ---------------- */
+let ES = '';
+const iCli = selCliente($('#i-cli'), { tutti: 'Tutti i clienti', onChange: () => disegnaInvii() });
+$('#i-ad').innerHTML = '<option value="">Tutti gli adempimenti</option>' + opz(ADEMPIMENTI);
+function disegnaInvii() {
+  const anni = [...new Set(INV.map(i => +String(i.dataInvio || oggi()).slice(0, 4)).concat([yy]))].sort((a, b) => b - a), A = $('#i-anno').value || yy;
+  $('#i-anno').innerHTML = opz(anni, A);
+  $('#i-es').innerHTML = [['', 'Tutti'], ...Object.entries(ESITI).map(([k, v]) => [k, v[0].replace(' di ricevuta', '').replace(' / sostituita', '')])].map(([k, t]) => `<button data-es="${k}" aria-pressed="${ES === k}">${t}</button>`).join('');
+  const q = $('#i-q').value.trim().toLowerCase(), fc = iCli.value, ad = $('#i-ad').value;
+  const L = INV.filter(i => String(i.dataInvio || '').slice(0, 4) === String($('#i-anno').value) && (!ES || i.esito === ES) && (!fc || i.clienteId === fc) && (!ad || i.adempimento === ad) &&
+    (!q || [i.protocollo, i.nomeFile, i.note, i.adempimento, nomeCli(Clienti.byId(i.clienteId)), i.cfRicevuta].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.dataInvio).localeCompare(String(a.dataInvio)));
+  $('#invii').innerHTML = L.length ? L.map(i => `<tr class="click" data-inv="${esc(i.id)}"><td class="nowrap">${itDate(i.dataInvio)}</td><td><b>${esc(nomeCli(Clienti.byId(i.clienteId)) || i.cfRicevuta || '—')}</b></td><td>${esc(i.adempimento)}${i.periodo ? ` <span class="muted">${esc(i.periodo)}</span>` : ''}<div class="small muted">${esc(i.nomeFile || '')}</div></td>
+    <td class="mono">${esc(i.protocollo || '—')}</td><td><span class="pill ${ESITI[i.esito]?.[1] || ''}">${ESITI[i.esito]?.[0] || ''}</span>${i.esito === 'scarto' && i.dataRicevuta ? `<div class="small note err">ritrasmettere entro ${itDate(ritrasm(i))}</div>` : ''}</td>
+    <td>${i.ricevuta ? `<button class="btn sm" data-ric="${esc(i.id)}">📎 Apri</button>` : '<span class="small muted">—</span>'}</td><td>${i.consegna ? `<span class="pill ok">${itDate(i.consegna)}</span>` : ['ok', 'segn'].includes(i.esito) ? '<span class="pill warn">da consegnare</span>' : ''}</td></tr>`).join('')
+    : `<tr><td colspan="7"><div class="empty">${INV.length ? 'Nessun invio con questi filtri.' : 'Nessun invio registrato: premi «Nuovo invio» o carica le ricevute PDF.'}</div></td></tr>`;
+}
+/* scartato: è tempestivo se ritrasmesso entro 5 giorni dalla comunicazione di scarto */
+const ritrasm = i => addDays(i.dataRicevuta || i.dataInvio, 5);
+function scadInvio(i) {
+  const s = [];
+  if (i.esito === 'scarto') s.push({ data: ritrasm(i), titolo: `Ritrasmettere ${i.adempimento} scartato (5 giorni dallo scarto)` });
+  if (['ok', 'segn'].includes(i.esito) && !i.consegna) s.push({ data: addDays(i.dataInvio || oggi(), 30), titolo: `Consegnare al cliente copia di ${i.adempimento} e ricevuta` });
+  return s;
+}
+function schedaInvio(i) {
+  const nuovo = !i;
+  i = i || { dataInvio: oggi(), esito: 'attesa', adempimento: 'Redditi SC', clienteId: Clienti.attivo() || '', periodo: String(yy - 1) };
+  const d = dialogo({ titolo: nuovo ? 'Nuovo invio telematico' : `Invio ${i.adempimento}`, size: 'lg', html: `<div class="fg">
+    <label class="fld w2">Cliente<select data-k="clienteId"><option value="">—</option>${Clienti.tutti().map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}</option>`).join('')}</select></label>
+    <label class="fld">Adempimento<select data-k="adempimento">${opz(ADEMPIMENTI, i.adempimento)}</select></label>
+    <label class="fld">Periodo o anno<input data-k="periodo" placeholder="es. 2025, I trim. 2026"></label>
+    <label class="fld">Data di invio<input type="date" data-k="dataInvio"></label>
+    <label class="fld">Protocollo telematico<input data-k="protocollo" class="mono" placeholder="17 cifre"></label>
+    <label class="fld w2">Nome del file inviato<input data-k="nomeFile"></label>
+    <label class="fld">Esito<select data-k="esito">${opz(Object.entries(ESITI).map(([k, v]) => [k, v[0]]), i.esito)}</select></label>
+    <label class="fld">Data della ricevuta<input type="date" data-k="dataRicevuta"></label>
+    <label class="fld">Tipo di invio<select data-k="tipoInvio">${opz(['Ordinario', 'Correttivo nei termini', 'Integrativo', 'Sostitutivo', 'Annullamento'], i.tipoInvio)}</select></label>
+    <label class="fld">Consegnata al cliente il<input type="date" data-k="consegna"></label>
+    <label class="fld">Impegno alla trasmissione del<input type="date" data-k="impData"></label>
+    <label class="fld">Numero impegno<input data-k="impNum" class="mono" placeholder="automatico"></label>
+    <label class="fld wa">Segnalazioni o motivo dello scarto<textarea data-k="segnalazioni"></textarea></label>
+    <label class="fld wa">Note<textarea data-k="note"></textarea></label></div>
+    <fieldset><legend>Ricevuta</legend><div id="d-ric">${i.ricevuta ? `📎 ${esc(i.ricevuta.nome)} <button type="button" class="btn sm" id="d-ric-apri">Apri</button>` : '<span class="small muted">Nessuna ricevuta allegata.</span>'}</div><div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="d-ric-add">Allega ricevuta</button></div></fieldset>`,
+    pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, i);
+  let ric = null;
+  d.el.addEventListener('click', async e => {
+    if (e.target.closest('#d-ric-apri')) apriRicevuta(i);
+    if (e.target.closest('#d-ric-add')) { const [f] = await SL.scegliFile('.pdf,.rel,.txt,.xml,application/pdf'); if (!f) return; if (f.size > 3 * 1024 * 1024) { d.msg('Ricevuta oltre 3 MB.', 'err'); return; } ric = { nome: f.name, tipo: f.type, size: f.size, dati: await leggiFile(f, 'url') }; d.$('#d-ric').innerHTML = `➕ ${esc(f.name)}`;
+      if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)) { const x = await leggiRicevuta(f); if (x) { for (const [k, v] of Object.entries(x)) { const el = d.$(`[data-k="${k}"]`); if (el && v && !el.value) el.value = v; } if (x.esito) d.$('[data-k=esito]').value = x.esito; d.msg('Dati letti dalla ricevuta: controllali.'); } } }
+  });
+  d.on('del', async () => { if (await conferma('Eliminare la registrazione di questo invio?', { si: 'Elimina', pericolo: true })) { await C_INV.elimina(i.id); d.chiudi(); } });
+  d.on('ok', async () => {
+    const v = leggi(d.el); if (!v.adempimento || !v.dataInvio) { d.msg('Indica adempimento e data di invio.', 'err'); return; }
+    if (v.protocollo && !/^\d{17}$/.test(v.protocollo.replace(/\D/g, ''))) d.msg('Il protocollo dell’Agenzia ha 17 cifre: controllalo.', 'err');
+    const o = { ...i, ...v }; if (ric) o.ricevuta = ric;
+    if (o.impData && !o.impNum) { const y = o.impData.slice(0, 4); o.impNum = `${y}/${pad(INV.filter(x => x.impNum && x.impNum.startsWith(y + '/')).reduce((m, x) => Math.max(m, +x.impNum.split('/')[1] || 0), 0) + 1, 4)}`; }
+    o.scad = scadInvio(o);
+    try { await C_INV.salva(o); d.chiudi(); toast('Invio salvato.'); } catch (e) { d.msg('Salvataggio non riuscito: ' + (e.message || e), 'err'); }
+  });
+}
+async function apriRicevuta(i) { if (!i.ricevuta) return; const b = await (await fetch(i.ricevuta.dati)).blob(); scarica(i.ricevuta.nome, b, i.ricevuta.tipo || b.type); }
+
+/* ---------------- lettura delle ricevute PDF (testo) ---------------- */
+let PDFJS = null;
+function pdfjs() {
+  if (!PDFJS) PDFJS = new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'; s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; ok(window.pdfjsLib); }; s.onerror = () => { PDFJS = null; ko(new Error('lettore PDF non raggiungibile')); }; document.head.appendChild(s); });
+  return PDFJS;
+}
+async function testoPdf(f) { const lib = await pdfjs(), doc = await lib.getDocument({ data: new Uint8Array(await leggiFile(f, 'buf')) }).promise; let t = ''; for (let p = 1; p <= Math.min(doc.numPages, 4); p++) { const c = await (await doc.getPage(p)).getTextContent(); t += c.items.map(x => x.str).join(' ') + '\n'; } return t; }
+const MAPPA_AD = [[/REDDITI\s*(20\d\d\s*)?(-\s*)?SC|SOCIETA'?\s+DI\s+CAPITALI/i, 'Redditi SC'], [/REDDITI\s*(20\d\d\s*)?(-\s*)?SP|SOCIETA'?\s+DI\s+PERSONE/i, 'Redditi SP'], [/REDDITI\s*(20\d\d\s*)?(-\s*)?(ENC|ENTI NON COMMERCIALI)/i, 'Redditi ENC'], [/REDDITI\s*(20\d\d\s*)?(-\s*)?PF|PERSONE FISICHE/i, 'Redditi PF'], [/IRAP/i, 'IRAP'], [/LIQUIDAZIONI PERIODICHE|LIPE/i, 'LIPE'], [/\b770\b/, '770'], [/CERTIFICAZION[EI] UNIC/i, 'Certificazione Unica'], [/\bF24\b|DELEGA/i, 'Modello F24'], [/\b730\b/, '730'], [/DICHIARAZIONE\s+(ANNUALE\s+)?IVA|\bIVA\s*20\d\d\b/i, 'Dichiarazione IVA'], [/INTRA/i, 'Intrastat']];
+async function leggiRicevuta(f) {
+  let t = ''; try { t = await testoPdf(f); } catch (e) { toast('Ricevuta non leggibile automaticamente: ' + (e.message || e)); return null; }
+  const T = t.replace(/\s+/g, ' '), o = {};
+  const pr = T.match(/\b(\d{17})\b/); if (pr) o.protocollo = pr[1];
+  const dd = T.match(/(?:ricevut[ao]|pervenut[ao]|acquisit[ao]|trasmess[ao]|in data|il giorno)[^0-9]{0,30}(\d{2})\/(\d{2})\/(\d{4})/i) || T.match(/(\d{2})\/(\d{2})\/(20\d\d)/); if (dd) o.dataRicevuta = `${dd[3]}-${dd[2]}-${dd[1]}`;
+  const cf = T.match(/\b([A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z])\b/) || T.match(/codice fiscale[^0-9]{0,30}(\d{11})/i); if (cf) o.cfRicevuta = cf[1];
+  o.esito = /scartat|scarto/i.test(T) ? 'scarto' : /segnalazion/i.test(T) ? 'segn' : /(acquisit|accolt|accettat|elaborat)/i.test(T) ? 'ok' : '';
+  for (const [re, n] of MAPPA_AD) if (re.test(T)) { o.adempimento = n; break; }
+  const fn = T.match(/\b([\w\-]+\.(?:\d{3}|zip|txt|xml|p7m|ccf|run))\b/i); if (fn) o.nomeFile = fn[1];
+  return o;
+}
+async function caricaRicevute() {
+  const fs = await SL.scegliFile('.pdf,application/pdf', true); if (!fs.length) return;
+  let n = 0, nuovi = 0;
+  for (const f of fs) {
+    const x = await leggiRicevuta(f) || {};
+    const ric = { nome: f.name, tipo: f.type || 'application/pdf', size: f.size, dati: await leggiFile(f, 'url') };
+    let i = x.protocollo && INV.find(y => (y.protocollo || '').replace(/\D/g, '') === x.protocollo);
+    const cli = x.cfRicevuta ? Clienti.perChiave(x.cfRicevuta) : null;
+    if (!i) { i = { dataInvio: x.dataRicevuta || oggi(), adempimento: x.adempimento || 'Altro', clienteId: cli ? cli.id : '', esito: 'attesa' }; nuovi++; }
+    Object.assign(i, { protocollo: x.protocollo || i.protocollo, dataRicevuta: x.dataRicevuta || i.dataRicevuta, cfRicevuta: x.cfRicevuta || i.cfRicevuta, esito: x.esito || i.esito, nomeFile: i.nomeFile || x.nomeFile || '', ricevuta: ric });
+    if (!i.clienteId && cli) i.clienteId = cli.id;
+    i.scad = scadInvio(i);
+    await C_INV.salva(i); n++;
+  }
+  toast(`${n} ricevute caricate (${nuovi} nuovi invii). Controlla i dati letti.`);
+}
+
+/* ---------------- deleghe ---------------- */
+let DST = '';
+const dCli = selCliente($('#d-cli'), { tutti: 'Tutti i clienti', onChange: () => disegnaDeleghe() });
+function disegnaDeleghe() {
+  $('#d-st').innerHTML = [['', 'Tutte'], ['Attiva', 'Attive'], ['In scadenza', 'In scadenza'], ['Scaduta', 'Scadute'], ['In attesa di attivazione', 'In attesa'], ['Revocata', 'Revocate']].map(([k, t]) => `<button data-ds="${k}" aria-pressed="${DST === k}">${t}</button>`).join('');
+  const fc = dCli.value, L = DEL.filter(d => (!fc || d.clienteId === fc) && (!DST || statoDel(d)[0] === DST)).sort((a, b) => String(a.dataScad || '9999').localeCompare(String(b.dataScad || '9999')));
+  $('#deleghe').innerHTML = L.length ? L.map(d => { const s = statoDel(d), t = tipoDel(d.tipo); return `<tr class="click" data-del="${esc(d.id)}"><td><b>${esc(nomeCli(Clienti.byId(d.clienteId)) || '—')}</b></td><td>${esc(d.tipo === 'altro' && d.descrizione ? d.descrizione : t[1])}</td><td>${esc(d.ente || t[2])}</td><td class="nowrap">${itDate(d.dataConf)}</td><td class="nowrap">${d.dataScad ? `${itDate(d.dataScad)}<div class="small muted">${quando(d.dataScad)}</div>` : '<span class="muted">—</span>'}</td><td><span class="pill ${s[1]}">${s[0]}</span></td><td class="small">${esc(d.note || '')}</td></tr>`; }).join('')
+    : `<tr><td colspan="7"><div class="empty">${DEL.length ? 'Nessuna delega con questi filtri.' : 'Nessuna delega registrata.'}</div></td></tr>`;
+}
+function schedaDelega(x) {
+  const nuovo = !x;
+  x = x || { tipo: 'cassetto', dataConf: oggi(), clienteId: Clienti.attivo() || '' };
+  const d = dialogo({ titolo: nuovo ? 'Nuova delega' : 'Delega', html: `<div class="fg">
+    <label class="fld w2">Cliente<select data-k="clienteId"><option value="">—</option>${Clienti.tutti().map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}</option>`).join('')}</select></label>
+    <label class="fld w2">Delega<select data-k="tipo">${opz(TIPI_DEL.map(t => [t[0], t[1]]), x.tipo)}</select></label>
+    <label class="fld w2">Descrizione (per «Altra delega»)<input data-k="descrizione"></label>
+    <label class="fld">Ente<input data-k="ente"></label>
+    <label class="fld">Conferita il<input type="date" data-k="dataConf"></label>
+    <label class="fld">Scade il<input type="date" data-k="dataScad"><span class="h" id="d-h"></span></label>
+    <label class="fld">Modalità<select data-k="modalita">${opz(['Area riservata del cliente', 'Presso l’ufficio', 'PEC', 'Modulo firmato allo Studio', 'Altro'], x.modalita)}</select></label>
+    <label class="fld">Riferimento o protocollo<input data-k="rif" class="mono"></label>
+    <label class="fld chk"><input type="checkbox" data-k="attesa"> In attesa di attivazione</label>
+    <label class="fld chk"><input type="checkbox" data-k="revocata"> Revocata</label>
+    <label class="fld wa">Note<textarea data-k="note"></textarea></label></div>`,
+    pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, x);
+  const auto = () => { const t = tipoDel(d.$('[data-k=tipo]').value); if (!d.$('[data-k=ente]').value || TIPI_DEL.some(z => z[2] === d.$('[data-k=ente]').value)) d.$('[data-k=ente]').value = t[2];
+    if (t[3] && d.$('[data-k=dataConf]').value && (!d.$('[data-k=dataScad]').value || d.$('[data-k=dataScad]').dataset.auto)) { d.$('[data-k=dataScad]').value = addDays(addMonths(d.$('[data-k=dataConf]').value, t[3]), -1); d.$('[data-k=dataScad]').dataset.auto = '1'; d.$('#d-h').textContent = 'Proposta: verifica la data nella ricevuta della delega.'; } };
+  d.$('[data-k=tipo]').addEventListener('change', auto); d.$('[data-k=dataConf]').addEventListener('change', auto); d.$('[data-k=dataScad]').addEventListener('input', e => delete e.target.dataset.auto);
+  if (nuovo) auto();
+  d.on('del', async () => { if (await conferma('Eliminare la delega dal registro?', { si: 'Elimina', pericolo: true })) { await C_DEL.elimina(x.id); d.chiudi(); } });
+  d.on('ok', async () => {
+    const v = leggi(d.el); if (!v.clienteId) { d.msg('Scegli il cliente.', 'err'); return; }
+    const o = { ...x, ...v }, t = tipoDel(o.tipo);
+    o.scad = o.dataScad && !o.revocata ? [{ data: addDays(o.dataScad, -30), titolo: `Rinnovare la delega: ${o.tipo === 'altro' && o.descrizione ? o.descrizione : t[1]}` }] : [];
+    await C_DEL.salva(o); d.chiudi(); toast('Delega salvata.');
+  });
+}
+
+/* ---------------- impegni ---------------- */
+function impegni() { const A = $('#g-anno').value || String(yy); return INV.filter(i => i.impData && i.impData.slice(0, 4) === A).sort((a, b) => String(a.impNum).localeCompare(String(b.impNum), 'it', { numeric: true })); }
+function disegnaImpegni() {
+  const anni = [...new Set(INV.filter(i => i.impData).map(i => i.impData.slice(0, 4)).concat([String(yy)]))].sort().reverse(); $('#g-anno').innerHTML = opz(anni, $('#g-anno').value || String(yy));
+  const L = impegni();
+  $('#impegni').innerHTML = L.length ? `<div class="tw"><table class="t"><thead><tr><th>Numero</th><th>Data impegno</th><th>Cliente</th><th>Codice fiscale</th><th>Adempimento</th><th>Invio</th><th>Protocollo</th></tr></thead><tbody>${L.map(i => { const c = Clienti.byId(i.clienteId); return `<tr class="click" data-inv="${esc(i.id)}"><td class="mono">${esc(i.impNum)}</td><td>${itDate(i.impData)}</td><td>${esc(nomeCli(c))}</td><td class="mono">${esc(c ? c.cf : '')}</td><td>${esc(i.adempimento)} ${esc(i.periodo || '')}</td><td>${itDate(i.dataInvio)}</td><td class="mono">${esc(i.protocollo || '')}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Nessun impegno registrato nell’anno: indica la data dell’impegno nella scheda dell’invio.</div>';
+}
+const corpoImp = () => `<h1>Registro degli impegni alla trasmissione telematica</h1><p class="small">Anno ${esc($('#g-anno').value)}</p><table><thead><tr><th>N.</th><th>Data</th><th>Contribuente</th><th>Codice fiscale</th><th>Dichiarazione</th><th>Data invio</th><th>Protocollo</th></tr></thead><tbody>${impegni().map(i => { const c = Clienti.byId(i.clienteId); return `<tr><td>${esc(i.impNum)}</td><td>${itDate(i.impData)}</td><td>${esc(nomeCli(c))}</td><td>${esc(c ? c.cf : '')}</td><td>${esc(i.adempimento)} ${esc(i.periodo || '')}</td><td>${itDate(i.dataInvio)}</td><td>${esc(i.protocollo || '')}</td></tr>`; }).join('')}</tbody></table>`;
+$('#g-stampa').onclick = () => documento('Registro degli impegni', corpoImp(), { orizzontale: true });
+$('#g-word').onclick = () => word(`registro-impegni_${$('#g-anno').value}.doc`, 'Registro degli impegni', corpoImp());
+$('#g-anno').addEventListener('change', disegnaImpegni);
+
+/* ---------------- eventi ---------------- */
+$('#b-invio').onclick = () => schedaInvio();
+$('#b-delega').onclick = () => schedaDelega();
+$('#b-ric').onclick = caricaRicevute;
+$('#i-es').addEventListener('click', e => { const b = e.target.closest('[data-es]'); if (b) { ES = b.dataset.es; disegnaInvii(); } });
+$('#d-st').addEventListener('click', e => { const b = e.target.closest('[data-ds]'); if (b) { DST = b.dataset.ds; disegnaDeleghe(); } });
+['#i-anno', '#i-ad'].forEach(s => $(s).addEventListener('change', disegnaInvii)); $('#i-q').addEventListener('input', disegnaInvii);
+document.addEventListener('click', e => {
+  const r = e.target.closest('[data-ric]'); if (r) { e.stopPropagation(); apriRicevuta(INV.find(i => i.id === r.dataset.ric)); return; }
+  const a = e.target.closest('tr[data-inv]'); if (a) { schedaInvio(INV.find(i => i.id === a.dataset.inv)); return; }
+  const b = e.target.closest('tr[data-del]'); if (b) schedaDelega(DEL.find(x => x.id === b.dataset.del));
+});
+$('#i-csv').onclick = () => csv(`invii-telematici_${$('#i-anno').value}.csv`, ['Data invio', 'Cliente', 'Codice fiscale', 'Adempimento', 'Periodo', 'Tipo', 'Protocollo', 'Esito', 'Data ricevuta', 'File', 'Consegna al cliente', 'Impegno'],
+  INV.filter(i => String(i.dataInvio).slice(0, 4) === $('#i-anno').value).map(i => { const c = Clienti.byId(i.clienteId); return [itDate(i.dataInvio), nomeCli(c), c ? c.cf : i.cfRicevuta || '', i.adempimento, i.periodo || '', i.tipoInvio || '', i.protocollo || '', ESITI[i.esito]?.[0] || '', itDate(i.dataRicevuta), i.nomeFile || '', itDate(i.consegna), i.impNum || '']; }));
+$('#d-csv').onclick = () => csv(`deleghe_${oggi()}.csv`, ['Cliente', 'Codice fiscale', 'Delega', 'Ente', 'Conferita', 'Scadenza', 'Stato', 'Riferimento', 'Note'],
+  DEL.map(d => { const c = Clienti.byId(d.clienteId), t = tipoDel(d.tipo); return [nomeCli(c), c ? c.cf : '', d.tipo === 'altro' ? d.descrizione || t[1] : t[1], d.ente || t[2], itDate(d.dataConf), itDate(d.dataScad), statoDel(d)[0], d.rif || '', d.note || '']; }));
+
+const T = SL.tabs($('#tabs'), t => { if (t === 'deleghe') disegnaDeleghe(); else if (t === 'impegni') disegnaImpegni(); else disegnaInvii(); });
+const tutto = () => { kpi(); const t = T.attiva(); if (t === 'deleghe') disegnaDeleghe(); else if (t === 'impegni') disegnaImpegni(); else disegnaInvii(); };
+C_INV.ascolta(L => { INV = L; tutto(); });
+C_DEL.ascolta(L => { DEL = L; tutto(); });
+Clienti.onChange(tutto);
+})();
+</script>

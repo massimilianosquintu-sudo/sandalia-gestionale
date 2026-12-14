@@ -1,0 +1,219 @@
+<!--@app cred-->
+<!--@titolo Crediti e perdite-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Versamenti</p><h1>Crediti e perdite</h1>
+        <p class="lead">Crediti d’imposta del cliente con gli utilizzi letti dalle deleghe F24 salvate, controlli su visto di conformità, decorrenza, limite annuo e ruoli scaduti; perdite fiscali riportabili con il calcolo dell’utilizzo.</p></div>
+      <div class="row no-print"><div id="cli"></div></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="cred">Crediti d’imposta<span class="c" id="c-cred"></span></button><button data-tab="perd">Perdite fiscali</button><button data-tab="info">Regole e soglie</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <section data-pane="cred">
+    <div class="kpis" id="kpi"></div>
+    <div class="card" style="margin-top:16px">
+      <div class="row sp"><div class="row"><label class="small muted">Anno solare delle compensazioni <select id="anno"></select></label></div><div class="row"><button class="btn" id="b-f24">Leggi gli utilizzi dalle deleghe F24</button><button class="btn" id="b-prof">Profilo del cliente</button><button class="btn pri" id="b-cred">Nuovo credito</button></div></div>
+      <div id="avvisi"></div>
+      <div class="tw"><table class="t"><thead><tr><th>Credito</th><th>Codice</th><th>Anno</th><th class="num">Importo</th><th class="num">Utilizzato</th><th class="num">Residuo</th><th>Utilizzabile dal</th><th>Controlli</th></tr></thead><tbody id="cred"></tbody></table></div>
+    </div>
+  </section>
+  <section data-pane="perd" hidden>
+    <div class="card">
+      <div class="row sp"><div><h2>Perdite fiscali riportabili</h2><p class="sub">Art. 84 TUIR (IRES) e art. 8 TUIR (imprese IRPEF): le perdite dei primi tre periodi d’imposta si usano per intero, le altre entro l’80% del reddito di ciascun anno.</p></div><div class="row"><button class="btn" id="p-stampa">Prospetto</button><button class="btn pri" id="b-perd">Nuova perdita</button></div></div>
+      <div class="tw"><table class="t"><thead><tr><th>Anno di formazione</th><th>Tipo</th><th class="num">Perdita</th><th class="num">Utilizzata</th><th class="num">Residua</th><th>Utilizzi</th></tr></thead><tbody id="perd"></tbody></table></div>
+    </div>
+    <div class="card">
+      <h2>Calcolo dell’utilizzo in un anno</h2>
+      <div class="fg"><label class="fld">Anno d’imposta<input id="u-anno" class="mono"></label><label class="fld">Reddito imponibile prima delle perdite<input id="u-red" class="mono" inputmode="decimal"></label><label class="fld">Ordine<select id="u-ord"><option value="piene">Prima le perdite utilizzabili per intero</option><option value="fifo">Dalla più vecchia</option></select></label></div>
+      <div id="u-out"></div>
+      <div class="row"><button class="btn pri" id="u-reg" disabled>Registra gli utilizzi</button></div>
+    </div>
+  </section>
+  <section data-pane="info" class="card" hidden><div id="info"></div></section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, fmt, eur, num, r2, oggi, itDate, addDays, coll, Clienti, nomeCli, selCliente, dialogo, conferma, leggi, scrivi, opz, toast, documento, up } = SL;
+await SL.avvia();
+const C_CRED = coll('crediti'), C_PERD = coll('perdite'), C_PROF = coll('profili');
+let CRED = [], PERD = [], PROF = new Map();
+const LIMITE = 2000000;
+const TIPI = {
+  iva: ['Credito IVA annuale', '6099', 'iva'], ivatr: ['Credito IVA trimestrale (modello TR)', '6036', 'iva'],
+  ires: ['Credito IRES', '2003', 'dir'], irpef: ['Credito IRPEF', '4001', 'dir'], irap: ['Credito IRAP', '3800', 'dir'], addreg: ['Addizionale regionale IRPEF', '3801', 'dir'], addcom: ['Addizionale comunale IRPEF', '3844', 'dir'], ced: ['Cedolare secca', '1840', 'dir'], ivie: ['IVIE / IVAFE', '4041', 'dir'],
+  agev: ['Credito d’imposta agevolativo (quadro RU)', '', 'agev'], inps: ['Credito contributivo INPS', '', 'inps'], altro: ['Altro credito', '', 'altro']
+};
+const nomeT = c => c.tipo === 'agev' || c.tipo === 'altro' ? (c.descr || TIPI[c.tipo][0]) : TIPI[c.tipo]?.[0] || c.tipo;
+const CLI = selCliente($('#cli'), { etichetta: 'Cliente', onChange: () => tutto() });
+const yy = +oggi().slice(0, 4);
+$('#anno').innerHTML = opz([yy - 1, yy, yy + 1], yy); $('#anno').onchange = () => disegnaCred();
+const crediti = () => CRED.filter(c => c.clienteId === CLI.value).sort((a, b) => String(b.annoForm).localeCompare(String(a.annoForm)) || nomeT(a).localeCompare(nomeT(b)));
+const usato = c => r2((c.utilizzi || []).reduce((s, u) => s + num(u.importo), 0));
+const residuo = c => r2(num(c.importo) - usato(c));
+const prof = () => PROF.get(CLI.value) || {};
+
+/* ---------------- controlli ---------------- */
+function soglie(c) { const p = prof(), iva = TIPI[c.tipo]?.[2] === 'iva'; return { visto: p.isaPremiale ? (iva ? 70000 : 50000) : 5000, decorr: 5000 }; }
+function dal(c) { if (TIPI[c.tipo]?.[2] === 'iva' || TIPI[c.tipo]?.[2] === 'dir') return num(c.importo) > 5000 && c.dataDich ? addDays(c.dataDich, 10) : ''; return c.dataUso || ''; }
+function controlli(c) {
+  const out = [], cat = TIPI[c.tipo]?.[2], s = soglie(c), U = (c.utilizzi || []).filter(u => u.tipo !== 'rimborso' && u.tipo !== 'cessione' && u.tipo !== 'verticale');
+  const orizz = U.reduce((t, u) => t + num(u.importo), 0);
+  if (residuo(c) < -0.005) out.push(['err', `Utilizzi oltre il credito di ${eur(-residuo(c))}`]);
+  if (cat === 'iva' || cat === 'dir') {
+    if (orizz > s.decorr && !c.dataDich) out.push(['warn', 'Oltre 5.000 €: indica la data di presentazione della dichiarazione']);
+    const d = dal(c); if (d) { let prima = 0; for (const u of U.slice().sort((a, b) => String(a.data).localeCompare(String(b.data)))) { if (u.data < d && prima + num(u.importo) > s.decorr) { out.push(['err', `Compensazione del ${itDate(u.data)} oltre 5.000 € prima del ${itDate(d)}`]); break; } if (u.data < d) prima += num(u.importo); } }
+    if (orizz > s.visto && !c.visto) out.push(['err', `Compensazioni per ${eur(orizz)}: serve il visto di conformità (soglia ${eur(s.visto)})`]);
+  }
+  if (c.scadUso && residuo(c) > 0 && c.scadUso < oggi()) out.push(['warn', `Termine di utilizzo superato il ${itDate(c.scadUso)}`]);
+  return out;
+}
+function compensatoAnno(Y) { let t = 0; for (const c of crediti()) { if (c.fuoriLimite || TIPI[c.tipo]?.[2] === 'inps') continue; for (const u of c.utilizzi || []) if (String(u.data || '').slice(0, 4) === String(Y) && !['rimborso', 'cessione', 'verticale'].includes(u.tipo)) t += num(u.importo); } return r2(t); }
+
+/* ---------------- crediti ---------------- */
+function disegnaCred() {
+  const c0 = CLI.cliente(); if (!c0) { $('#cred').innerHTML = '<tr><td colspan="8"><div class="empty">Scegli un cliente.</div></td></tr>'; $('#kpi').innerHTML = ''; return; }
+  const L = crediti(), Y = +$('#anno').value, comp = compensatoAnno(Y), p = prof(), ruoli = num(p.ruoli);
+  const res = L.reduce((s, c) => s + Math.max(0, residuo(c)), 0), errs = L.flatMap(controlli).filter(x => x[0] === 'err').length;
+  $('#kpi').innerHTML = `<div class="kpi"><span class="l">Crediti disponibili</span><span class="v">${eur(res)}</span><span class="s">${L.filter(c => residuo(c) > 0).length} crediti con residuo</span></div>
+    <div class="kpi ${comp > LIMITE ? 'err' : comp > LIMITE * 0.9 ? 'warn' : ''}"><span class="l">Compensato nel ${Y}</span><span class="v">${eur(comp)}</span><span class="s">limite annuo ${eur(LIMITE)}</span></div>
+    <div class="kpi ${ruoli > 50000 ? 'err' : ruoli > 1500 ? 'warn' : 'ok'}"><span class="l">Ruoli scaduti</span><span class="v">${eur(ruoli)}</span><span class="s">${ruoli > 50000 ? 'compensazioni orizzontali bloccate' : ruoli > 1500 ? 'compensazione solo per l’eccedenza' : 'nessun blocco'}</span></div>
+    <div class="kpi ${errs ? 'err' : 'ok'}"><span class="l">Controlli</span><span class="v">${errs}</span><span class="s">${errs ? 'anomalie da correggere' : 'nessuna anomalia'}</span></div>`;
+  $('#c-cred').textContent = errs || ''; $('#c-cred').className = 'c' + (errs ? ' hot' : '');
+  const A = [];
+  if (ruoli > 50000) A.push(['err', `Debiti iscritti a ruolo scaduti per ${eur(ruoli)}: oltre 50.000 € le compensazioni orizzontali dei crediti erariali non sono ammesse fino alla rimozione della violazione (dal 2026).`]);
+  else if (ruoli > 1500) A.push(['warn', `Ruoli scaduti per ${eur(ruoli)}: oltre 1.500 € la compensazione dei crediti erariali è vietata fino a concorrenza dei debiti scaduti, con sanzione del 50% sull’importo compensato.`]);
+  if (comp > LIMITE) A.push(['err', `Nel ${Y} le compensazioni superano il limite annuo di ${eur(LIMITE)}.`]);
+  $('#avvisi').innerHTML = A.map(([k, t]) => `<div class="banner ${k}"><p>${esc(t)}</p></div>`).join('');
+  $('#cred').innerHTML = L.length ? L.map(c => { const k = controlli(c), d = dal(c); return `<tr class="click" data-c="${esc(c.id)}"><td><b>${esc(nomeT(c))}</b>${c.visto ? ' <span class="pill ok">visto</span>' : ''}${c.fuoriLimite ? ' <span class="pill">fuori limite</span>' : ''}<div class="small muted">${(c.utilizzi || []).length} utilizzi</div></td><td class="mono">${esc(c.codTrib || '')}</td><td>${esc(c.annoForm || '')}</td>
+    <td class="num">${fmt(c.importo)}</td><td class="num">${fmt(usato(c))}</td><td class="num"><b>${fmt(residuo(c))}</b></td><td class="nowrap">${d ? itDate(d) : '<span class="muted">subito</span>'}</td><td>${k.length ? k.map(([t, m]) => `<div class="small note ${t}">${esc(m)}</div>`).join('') : '<span class="pill ok">regolare</span>'}</td></tr>`; }).join('')
+    : '<tr><td colspan="8"><div class="empty">Nessun credito registrato per il cliente.</div></td></tr>';
+}
+function schedaCred(c) {
+  const cl = CLI.cliente(); if (!cl) return;
+  const nuovo = !c; c = c || { tipo: 'iva', codTrib: '6099', annoForm: String(yy - 1), utilizzi: [] };
+  const U = JSON.parse(JSON.stringify(c.utilizzi || []));
+  const d = dialogo({ titolo: nuovo ? 'Nuovo credito' : nomeT(c), size: 'lg', html: `<div class="fg">
+    <label class="fld w2">Credito<select data-k="tipo">${opz(Object.entries(TIPI).map(([k, v]) => [k, v[0]]), c.tipo)}</select></label>
+    <label class="fld w2">Descrizione (agevolativi e altri)<input data-k="descr" placeholder="es. Transizione 5.0, ZES unica"></label>
+    <label class="fld">Codice tributo<input data-k="codTrib" class="mono"></label><label class="fld">Anno di riferimento in F24<input data-k="annoForm" class="mono"></label>
+    <label class="fld">Importo del credito<input data-k="importo" data-num class="mono"></label>
+    <label class="fld">Dichiarazione presentata il<input type="date" data-k="dataDich"></label>
+    <label class="fld chk"><input type="checkbox" data-k="visto"> Visto di conformità apposto</label>
+    <label class="fld chk"><input type="checkbox" data-k="fuoriLimite"> Escluso dal limite annuo di compensazione</label>
+    <label class="fld">Utilizzabile dal (agevolativi)<input type="date" data-k="dataUso"></label><label class="fld">Da utilizzare entro<input type="date" data-k="scadUso"></label>
+    <label class="fld wa">Note<input data-k="note"></label></div>
+    <fieldset><legend>Utilizzi</legend><div class="tw"><table class="t"><thead><tr><th>Data</th><th>Modalità</th><th>Riferimento</th><th class="num">Importo</th><th></th></tr></thead><tbody id="d-u"></tbody></table></div><div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="d-uadd">Aggiungi utilizzo</button></div></fieldset>`,
+    pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, c);
+  const MOD = [['F24', 'Compensazione orizzontale in F24'], ['verticale', 'Compensazione verticale'], ['rimborso', 'Rimborso'], ['cessione', 'Cessione'], ['altro', 'Altro']];
+  const disU = () => { d.$('#d-u').innerHTML = U.map((u, i) => `<tr><td><input type="date" data-u="${i}" data-f="data" value="${esc(u.data || '')}"></td><td><select data-u="${i}" data-f="tipo">${opz(MOD, u.tipo || 'F24')}</select></td><td><input data-u="${i}" data-f="rif" value="${esc(u.rif || '')}"></td><td><input class="num" data-u="${i}" data-f="importo" value="${u.importo ? fmt(u.importo) : ''}"></td><td class="act">${u.auto ? '<span class="pill acc" title="Letto da una delega F24 salvata">F24</span>' : ''}<button type="button" class="btn sm ghost" data-ux="${i}">×</button></td></tr>`).join('') || '<tr><td colspan="5" class="small muted">Nessun utilizzo.</td></tr>'; };
+  disU();
+  d.el.addEventListener('change', e => { const t = e.target; if (t.dataset.u !== undefined) U[+t.dataset.u][t.dataset.f] = t.dataset.f === 'importo' ? r2(num(t.value)) : t.value; if (t.dataset.k === 'tipo') { const x = TIPI[t.value]; if (x && x[1]) d.$('[data-k=codTrib]').value = x[1]; } });
+  d.el.addEventListener('click', e => { if (e.target.closest('#d-uadd')) { U.push({ data: oggi(), tipo: 'F24', importo: 0 }); disU(); } const x = e.target.closest('[data-ux]'); if (x) { U.splice(+x.dataset.ux, 1); disU(); } });
+  d.on('del', async () => { if (await conferma('Eliminare il credito?', { si: 'Elimina', pericolo: true })) { await C_CRED.elimina(c.id); d.chiudi(); } });
+  d.on('ok', async () => { const v = leggi(d.el); if (!num(v.importo)) { d.msg('Indica l’importo del credito.', 'err'); return; } const o = { ...c, ...v, utilizzi: U, clienteId: cl.id }; o.scad = o.scadUso && residuo(o) > 0 ? [{ data: o.scadUso, titolo: `Termine di utilizzo: ${nomeT(o)} (residuo ${eur(residuo(o))})` }] : []; await C_CRED.salva(o); d.chiudi(); toast('Credito salvato.'); });
+}
+/* utilizzi letti dalle deleghe F24 salvate nel Modello F24 */
+async function leggiF24() {
+  const cl = CLI.cliente(); if (!cl) return;
+  const A = SL.f24Archivio(), chiavi = [up(cl.cf), SL.cifre(cl.piva)].filter(Boolean), cf = chiavi.find(k => A[k]);
+  if (!cf) { toast('Nessuna delega F24 salvata per il cliente nel Modello F24.'); return; }
+  let nuovi = 0; const agg = new Map();
+  for (const [id, it] of Object.entries(A[cf].items || {})) {
+    const st = it.data || {}, data = it.scadenza || st.meta?.scadenza || '';
+    for (const sez of ['erario', 'regioni', 'imu']) (st[sez] || []).forEach((r, i) => {
+      const cr = num(r.cred); if (!cr || !r.cod) return;
+      const c = crediti().find(x => x.codTrib === String(r.cod).trim() && (!x.annoForm || String(x.annoForm) === String(r.anno).trim()));
+      if (!c) return;
+      const key = `${cf}|${id}|${sez}|${i}`, o = agg.get(c.id) || { ...c, utilizzi: (c.utilizzi || []).slice() };
+      if (o.utilizzi.some(u => u.key === key)) return;
+      o.utilizzi.push({ data, tipo: 'F24', importo: r2(cr), rif: `F24 ${data ? 'del ' + itDate(data) : 'senza scadenza'}`, auto: true, key }); agg.set(c.id, o); nuovi++;
+    });
+  }
+  for (const o of agg.values()) await C_CRED.salva(o);
+  toast(nuovi ? `${nuovi} utilizzi letti dalle deleghe F24.` : 'Nessun nuovo utilizzo: i crediti in F24 devono avere lo stesso codice tributo e anno di un credito registrato.');
+}
+function schedaProf() {
+  const cl = CLI.cliente(); if (!cl) return; const p = prof();
+  const d = dialogo({ titolo: `Profilo di ${nomeCli(cl)}`, size: 'sm', html: `<div class="fg"><label class="fld wa">Debiti iscritti a ruolo scaduti (imposte erariali e accessori)<input data-k="ruoli" data-num class="mono"></label>
+    <label class="fld wa">Data di verifica della situazione debitoria<input type="date" data-k="ruoliData"></label>
+    <label class="fld chk wa"><input type="checkbox" data-k="isaPremiale"> Regime premiale ISA: esonero dal visto fino a 70.000 € (IVA) e 50.000 € (imposte dirette e IRAP)</label></div>`, pulsanti: [{ id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, p);
+  d.on('ok', async () => { const v = leggi(d.el); PROF.set(cl.id, { ...p, ...v }); await C_PROF.salva({ ...p, ...v, id: cl.id, clienteId: cl.id }); d.chiudi(); disegnaCred(); });
+}
+
+/* ---------------- perdite ---------------- */
+const perdite = () => PERD.filter(p => p.clienteId === CLI.value).sort((a, b) => String(a.anno).localeCompare(String(b.anno)));
+const pUsata = p => r2((p.utilizzi || []).reduce((s, u) => s + num(u.importo), 0)), pRes = p => r2(num(p.importo) - pUsata(p));
+function disegnaPerd() {
+  const L = perdite(); if (!$('#u-anno').value) $('#u-anno').value = String(yy - 1);
+  $('#perd').innerHTML = !CLI.value ? '<tr><td colspan="6"><div class="empty">Scegli un cliente.</div></td></tr>' : L.length ? L.map(p => `<tr class="click" data-p="${esc(p.id)}"><td class="mono"><b>${esc(p.anno)}</b></td><td>${p.tipo === 'piena' ? '<span class="pill acc">utilizzabile per intero</span>' : 'entro l’80% del reddito'}<div class="small muted">${esc(p.soggetto || '')}</div></td><td class="num">${fmt(p.importo)}</td><td class="num">${fmt(pUsata(p))}</td><td class="num"><b>${fmt(pRes(p))}</b></td><td class="small">${(p.utilizzi || []).map(u => `${esc(u.anno)}: ${fmt(u.importo)}`).join(' · ')}</td></tr>`).join('') + `<tr class="tot"><td colspan="2">Totale</td><td class="num">${fmt(L.reduce((s, p) => s + num(p.importo), 0))}</td><td class="num">${fmt(L.reduce((s, p) => s + pUsata(p), 0))}</td><td class="num">${fmt(L.reduce((s, p) => s + pRes(p), 0))}</td><td></td></tr>`
+    : '<tr><td colspan="6"><div class="empty">Nessuna perdita registrata.</div></td></tr>';
+  calcolo();
+}
+function schedaPerd(p) {
+  const cl = CLI.cliente(); if (!cl) return; const nuovo = !p;
+  p = p || { anno: String(yy - 1), tipo: 'limitata', soggetto: cl.tipo === 'SC' || cl.tipo === 'ENC' ? 'IRES' : 'IRPEF – reddito d’impresa', utilizzi: [] };
+  const U = JSON.parse(JSON.stringify(p.utilizzi || []));
+  const d = dialogo({ titolo: nuovo ? 'Nuova perdita fiscale' : `Perdita ${p.anno}`, html: `<div class="fg"><label class="fld">Anno di formazione<input data-k="anno" class="mono"></label><label class="fld">Importo<input data-k="importo" data-num class="mono"></label>
+    <label class="fld w2">Utilizzo<select data-k="tipo">${opz([['limitata', 'Entro l’80% del reddito (art. 84, c. 1)'], ['piena', 'Per intero: primi tre periodi d’imposta (art. 84, c. 2)']], p.tipo)}</select></label>
+    <label class="fld w2">Imposta<select data-k="soggetto">${opz(['IRES', 'IRPEF – reddito d’impresa', 'IRPEF – lavoro autonomo'], p.soggetto)}</select></label><label class="fld wa">Note<input data-k="note"></label></div>
+    <fieldset><legend>Utilizzi</legend><div id="d-u"></div><div class="row" style="margin-top:6px"><button type="button" class="btn sm" id="d-uadd">Aggiungi</button></div></fieldset>`, pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'ok', t: 'Salva', cls: 'pri' }] });
+  scrivi(d.el, p);
+  const dis = () => { d.$('#d-u').innerHTML = U.map((u, i) => `<div class="row" style="margin-bottom:6px"><input class="mono" style="width:90px" data-u="${i}" data-f="anno" value="${esc(u.anno || '')}" placeholder="anno" aria-label="Anno"><input class="num" style="width:140px" data-u="${i}" data-f="importo" value="${u.importo ? fmt(u.importo) : ''}" aria-label="Importo"><button type="button" class="btn sm ghost" data-ux="${i}">×</button></div>`).join('') || '<p class="small muted" style="margin:0">Nessun utilizzo.</p>'; };
+  dis();
+  d.el.addEventListener('change', e => { const t = e.target; if (t.dataset.u !== undefined) U[+t.dataset.u][t.dataset.f] = t.dataset.f === 'importo' ? r2(num(t.value)) : t.value.trim(); });
+  d.el.addEventListener('click', e => { if (e.target.closest('#d-uadd')) { U.push({ anno: String(yy - 1), importo: 0 }); dis(); } const x = e.target.closest('[data-ux]'); if (x) { U.splice(+x.dataset.ux, 1); dis(); } });
+  d.on('del', async () => { if (await conferma('Eliminare la perdita?', { si: 'Elimina', pericolo: true })) { await C_PERD.elimina(p.id); d.chiudi(); } });
+  d.on('ok', async () => { const v = leggi(d.el); if (!v.anno || !num(v.importo)) { d.msg('Indica anno e importo.', 'err'); return; } await C_PERD.salva({ ...p, ...v, utilizzi: U.filter(u => u.anno && num(u.importo)), clienteId: cl.id }); d.chiudi(); toast('Perdita salvata.'); });
+}
+let PIANO = null;
+function calcolo() {
+  const Y = $('#u-anno').value.trim(), R = r2(num($('#u-red').value)), ord = $('#u-ord').value;
+  PIANO = null; $('#u-reg').disabled = true;
+  if (!Y || !R) { $('#u-out').innerHTML = '<p class="note">Indica l’anno e il reddito imponibile per calcolare quanto delle perdite pregresse si può utilizzare.</p>'; return; }
+  const L = perdite().filter(p => String(p.anno) < Y && pRes(p) > 0 && !(p.utilizzi || []).some(u => String(u.anno) === Y)).map(p => ({ p, res: pRes(p) }));
+  const ordine = ord === 'piene' ? [...L.filter(x => x.p.tipo === 'piena'), ...L.filter(x => x.p.tipo !== 'piena')] : L;
+  let red = R, limite = null; const out = [];
+  for (const x of ordine) {
+    if (red <= 0) break;
+    let uso;
+    if (x.p.tipo === 'piena') uso = Math.min(x.res, red);
+    else { if (limite === null) limite = r2(red * 0.8); uso = Math.min(x.res, limite, red); limite = r2(limite - uso); }
+    uso = r2(uso); if (uso > 0) { out.push({ id: x.p.id, anno: x.p.anno, tipo: x.p.tipo, uso }); red = r2(red - uso); }
+  }
+  PIANO = { Y, out };
+  const tot = r2(R - red);
+  $('#u-out').innerHTML = `<div class="lm" style="max-width:640px">${out.map(o => `<div><span>Perdita ${esc(o.anno)} ${o.tipo === 'piena' ? '(per intero)' : '(entro l’80%)'}</span><span>${eur(o.uso)}</span></div>`).join('')}<div><span>Perdite utilizzate</span><span>${eur(tot)}</span></div><div class="tot"><span>Reddito imponibile ${esc(Y)} dopo le perdite</span><span>${eur(red)}</span></div></div>${out.length ? '' : '<p class="note">Nessuna perdita pregressa utilizzabile.</p>'}<p class="note">Il limite dell’80% si applica al reddito che resta dopo le perdite utilizzabili per intero.</p>`;
+  $('#u-reg').disabled = !out.length;
+}
+['#u-anno', '#u-red', '#u-ord'].forEach(s => $(s).addEventListener('input', calcolo));
+$('#u-reg').onclick = async () => { if (!PIANO) return; for (const o of PIANO.out) { const p = PERD.find(x => x.id === o.id); await C_PERD.salva({ ...p, utilizzi: [...(p.utilizzi || []), { anno: PIANO.Y, importo: o.uso }] }); } toast('Utilizzi registrati.'); $('#u-red').value = ''; calcolo(); };
+$('#p-stampa').onclick = () => { const cl = CLI.cliente(); if (!cl) return; const L = perdite(); const anni = [...new Set(L.flatMap(p => (p.utilizzi || []).map(u => String(u.anno))))].sort();
+  documento('Prospetto delle perdite fiscali', `<h1>Prospetto delle perdite fiscali riportabili</h1><p class="small">${esc(nomeCli(cl))} · C.F. ${esc(cl.cf || '')}</p><table><thead><tr><th>Anno</th><th>Utilizzo</th><th class="n">Perdita</th>${anni.map(a => `<th class="n">Usata ${a}</th>`).join('')}<th class="n">Residua</th></tr></thead><tbody>${L.map(p => `<tr><td>${esc(p.anno)}</td><td>${p.tipo === 'piena' ? 'per intero' : '80%'}</td><td class="n">${fmt(p.importo)}</td>${anni.map(a => `<td class="n">${fmt((p.utilizzi || []).filter(u => String(u.anno) === a).reduce((s, u) => s + num(u.importo), 0))}</td>`).join('')}<td class="n"><b>${fmt(pRes(p))}</b></td></tr>`).join('')}<tr class="tot"><td colspan="2">Totale</td><td class="n">${fmt(L.reduce((s, p) => s + num(p.importo), 0))}</td>${anni.map(a => `<td class="n">${fmt(L.reduce((s, p) => s + (p.utilizzi || []).filter(u => String(u.anno) === a).reduce((x, u) => x + num(u.importo), 0), 0))}</td>`).join('')}<td class="n">${fmt(L.reduce((s, p) => s + pRes(p), 0))}</td></tr></tbody></table>`); };
+
+/* ---------------- regole ---------------- */
+$('#info').innerHTML = `<h2>Soglie e regole applicate nei controlli</h2><div class="lm" style="max-width:860px">
+  <div><span>Limite annuo dei crediti compensabili in F24</span><span>2.000.000 € per anno solare (L. 234/2021); esclusi i crediti segnati «fuori limite»</span></div>
+  <div><span>Visto di conformità</span><span>per compensare oltre 5.000 € annui di crediti IVA, IRPEF, IRES, IRAP e addizionali; con il regime premiale ISA fino a 70.000 € (IVA) e 50.000 € (dirette e IRAP)</span></div>
+  <div><span>Decorrenza delle compensazioni oltre 5.000 €</span><span>dal decimo giorno successivo alla presentazione della dichiarazione o dell’istanza da cui il credito emerge</span></div>
+  <div><span>Ruoli scaduti oltre 1.500 €</span><span>compensazione dei crediti erariali vietata fino a concorrenza dei debiti, sanzione del 50%</span></div>
+  <div><span>Ruoli scaduti oltre 50.000 €</span><span>blocco delle compensazioni orizzontali dal 1° gennaio 2026 (in precedenza 100.000 €)</span></div>
+  <div><span>Perdite fiscali</span><span>primi tre periodi d’imposta: per intero; altri periodi: entro l’80% del reddito imponibile di ciascun anno, senza limite di tempo</span></div></div>
+  <p class="note" style="margin-top:10px">Gli utilizzi letti dalle deleghe F24 sono quelli con importo a credito, stesso codice tributo e stesso anno di riferimento di un credito registrato. Le deleghe vanno salvate nel Modello F24.</p>`;
+
+$('#b-cred').onclick = () => schedaCred(); $('#b-perd').onclick = () => schedaPerd(); $('#b-f24').onclick = leggiF24; $('#b-prof').onclick = schedaProf;
+document.addEventListener('click', e => { const c = e.target.closest('tr[data-c]'); if (c) schedaCred(CRED.find(x => x.id === c.dataset.c)); const p = e.target.closest('tr[data-p]'); if (p) schedaPerd(PERD.find(x => x.id === p.dataset.p)); });
+const T = SL.tabs($('#tabs'), () => tutto());
+function tutto() { const t = T.attiva(); if (t === 'perd') disegnaPerd(); else disegnaCred(); }
+C_CRED.ascolta(L => { CRED = L; tutto(); });
+C_PERD.ascolta(L => { PERD = L; tutto(); });
+C_PROF.ascolta(L => { PROF = new Map(L.map(x => [x.id, x])); tutto(); });
+Clienti.onChange(tutto);
+window.SL_SOGGETTO = () => nomeCli(CLI.cliente());
+})();
+</script>

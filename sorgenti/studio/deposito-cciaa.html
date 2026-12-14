@@ -1,0 +1,236 @@
+<!--@app dep-->
+<!--@titolo Deposito del bilancio in CCIAA-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Bilancio</p><h1>Deposito del bilancio in CCIAA</h1>
+        <p class="lead">La pratica completa di deposito per ogni società: termini di approvazione e deposito, documenti da allegare, verbale di assemblea, elenco dei soci, dichiarazioni di conformità del professionista, diritti e bolli. Il file XBRL si prepara nel modulo Bilancio XBRL.</p></div>
+      <div class="row no-print"><button class="btn" id="b-xbrl">Apri Bilancio XBRL</button><button class="btn pri" id="b-nuova">Nuova pratica</button></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="pratiche">Pratiche<span class="c" id="c-pr"></span></button><button data-tab="pratica">Pratica aperta</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <section data-pane="pratiche" class="card">
+    <div class="tools"><label class="small muted">Esercizio <select id="f-anno"></select></label><div class="seg" id="f-st"></div></div>
+    <div class="tw"><table class="t"><thead><tr><th>Società</th><th>Esercizio</th><th>Bilancio</th><th>Approvazione</th><th>Deposito entro</th><th>Documenti</th><th>Stato</th></tr></thead><tbody id="pratiche"></tbody></table></div>
+    <div id="mancanti"></div>
+  </section>
+  <section data-pane="pratica" hidden>
+    <div id="vuota" class="empty">Apri una pratica dall’elenco o creane una nuova.</div>
+    <div id="pr" hidden style="display:flex;flex-direction:column;gap:16px">
+      <div class="card"><div class="row sp"><div><h2 id="pr-tit"></h2><p class="sub" id="pr-sub"></p></div><div class="row"><button class="btn danger" id="pr-del">Elimina pratica</button><button class="btn pri" id="pr-salva">Salva</button></div></div>
+        <div class="kpis" id="pr-kpi"></div>
+        <div class="fg">
+          <label class="fld">Chiusura dell’esercizio<input type="date" data-k="chiusura"></label>
+          <label class="fld">Bilancio<select data-k="tipoBil"><option value="micro">Micro-impresa (art. 2435-ter)</option><option value="abbreviato">Abbreviato (art. 2435-bis)</option><option value="ordinario">Ordinario</option></select></label>
+          <label class="fld">Termine di approvazione<select data-k="termine"><option value="120">120 giorni</option><option value="180">180 giorni (statuto e motivazione)</option></select></label>
+          <label class="fld">Approvato il<input type="date" data-k="dataApprovazione"></label>
+          <label class="fld">Stato<select data-k="stato"><option value="prep">In preparazione</option><option value="firmata">Firmata, da inviare</option><option value="inviata">Inviata</option><option value="evasa">Evasa / iscritta</option><option value="rettifica">Da rettificare</option></select></label>
+          <label class="fld">Inviata il<input type="date" data-k="dataDeposito"></label>
+          <label class="fld">Protocollo della pratica<input data-k="protocollo" class="mono"></label>
+          <label class="fld">Camera di commercio<input data-k="cciaa"></label>
+        </div></div>
+      <div class="cols">
+        <div class="card"><h2>Documenti della pratica</h2><div id="pr-doc"></div></div>
+        <div class="card"><h2>Diritti, bolli e termini</h2><div class="fg"><label class="fld">Diritti di segreteria<input data-k="diritti" data-num class="mono"><span class="h">60,00 € più la maggiorazione OIC: verifica l’importo proposto da DIRE.</span></label><label class="fld">Imposta di bollo<input data-k="bollo" data-num class="mono"></label><label class="fld chk"><input type="checkbox" data-k="esente"> Esente (start-up innovativa, cooperativa sociale)</label></div><div id="pr-costi"></div></div>
+      </div>
+      <div class="card"><h2>Assemblea di approvazione</h2>
+        <div class="fg">
+          <label class="fld">Data<input type="date" data-k="aDato"></label><label class="fld">Ora<input data-k="aOra" placeholder="10:00"></label><label class="fld w2">Luogo<input data-k="aLuogo" placeholder="presso la sede sociale"></label>
+          <label class="fld">Forma<select data-k="aForma"><option value="totalitaria">Totalitaria</option><option value="convocata">Regolarmente convocata</option></select></label><label class="fld">Convocata il<input type="date" data-k="aConv"></label>
+          <label class="fld">Organo amministrativo<select data-k="aOrgano"><option value="AU">Amministratore unico</option><option value="CDA">Consiglio di amministrazione</option><option value="AMM">Amministratori</option></select></label>
+          <label class="fld">Presidente<input data-k="aPres"></label><label class="fld">Segretario<input data-k="aSegr"></label>
+          <label class="fld chk"><input type="checkbox" data-k="aSind"> Collegio sindacale o sindaco unico</label><label class="fld chk"><input type="checkbox" data-k="aRev"> Revisore legale</label>
+        </div>
+        <h3 style="margin-top:6px">Risultato e destinazione</h3>
+        <div class="fg">
+          <label class="fld">Utile (+) o perdita (−) dell’esercizio<input data-k="risultato" data-num class="mono"><span class="h" id="h-ris"></span></label>
+          <label class="fld">Capitale sociale<input data-k="capitale" data-num class="mono"></label><label class="fld">Riserva legale già accantonata<input data-k="rlEsistente" data-num class="mono"></label>
+          <label class="fld">A riserva legale<input data-k="dRL" data-num class="mono" placeholder="calcolata"></label><label class="fld">A riserva straordinaria<input data-k="dRS" data-num class="mono"></label><label class="fld">Ai soci come dividendo<input data-k="dDiv" data-num class="mono"></label><label class="fld">A nuovo<input data-k="dNuovo" data-num class="mono" placeholder="il resto"></label>
+          <label class="fld w2">Copertura della perdita<select data-k="copertura"><option value="nuovo">Riporto a nuovo</option><option value="riserve">Utilizzo delle riserve disponibili</option><option value="versamenti">Versamenti dei soci</option></select></label>
+        </div>
+        <div id="pr-dest"></div>
+        <h3 style="margin-top:6px">Soci presenti</h3><div id="pr-soci"></div>
+        <label class="fld" style="margin-top:8px">Testo aggiuntivo da inserire nel verbale<textarea data-k="aExtra" placeholder="es. Varie ed eventuali, rinnovo cariche…"></textarea></label>
+      </div>
+      <div class="card"><h2>Documenti da generare</h2>
+        <div class="fg"><label class="fld w2">Professionista incaricato del deposito<input data-k="prof"></label><label class="fld">Iscritto all’albo di<input data-k="profAlbo"></label><label class="fld">N. iscrizione<input data-k="profNum" class="mono"></label>
+          <label class="fld wa">Dicitura del bollo virtuale<input data-k="bolloAut"></label></div>
+        <div class="row"><button class="btn" data-gen="verbale">Verbale di assemblea</button><button class="btn" data-gen="soci">Elenco dei soci</button><button class="btn" data-gen="conf">Dichiarazioni di conformità</button><button class="btn" data-gen="riep">Riepilogo della pratica</button><label class="small muted"><input type="checkbox" id="g-word" checked> in formato Word</label></div>
+      </div>
+    </div>
+  </section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, fmt, eur, num, r2, oggi, itDate, addDays, giorni, quando, proroga, MESI, coll, Clienti, nomeCli, dialogo, conferma, leggi, scrivi, opz, toast, documento, word } = SL;
+await SL.avvia();
+const C_PR = coll('pratiche');
+let PR = [], CUR = null, XB = [];
+const yy = +oggi().slice(0, 4);
+const DOCS = [
+  ['xbrl', 'Bilancio in formato XBRL (stato patrimoniale, conto economico, nota integrativa)', () => true],
+  ['rf', 'Rendiconto finanziario', p => p.tipoBil === 'ordinario'],
+  ['relGest', 'Relazione sulla gestione', p => p.tipoBil === 'ordinario'],
+  ['verbale', 'Verbale di assemblea di approvazione', () => true],
+  ['relSind', 'Relazione del collegio sindacale', p => p.aSind],
+  ['relRev', 'Relazione del revisore legale', p => p.aRev],
+  ['elenco', 'Elenco dei soci (obbligatorio per S.p.a., S.a.p.a. e cooperative)', (p, c) => c && ['SPA', 'SAPA', 'COOP'].includes(c.forma)],
+  ['conf', 'Dichiarazioni di conformità del professionista', () => true],
+  ['distinta', 'Distinta DIRE / Fedra firmata digitalmente', () => true]
+];
+const FORMA = { SRL: "società a responsabilità limitata", SRLS: "società a responsabilità limitata semplificata", SPA: "società per azioni", SAPA: "società in accomandita per azioni", COOP: "società cooperativa", SNC: "società in nome collettivo", SAS: "società in accomandita semplice" };
+const STATI = { prep: ['In preparazione', 'warn'], firmata: ['Firmata', 'acc'], inviata: ['Inviata', 'acc'], evasa: ['Evasa', 'ok'], rettifica: ['Da rettificare', 'err'] };
+
+/* ---------------- termini ---------------- */
+function termini(p) {
+  const ch = p.chiusura || `${p.esercizio}-12-31`, appr = proroga(addDays(ch, +p.termine || 120));
+  const base = p.dataApprovazione || appr, dep = proroga(addDays(base, 30));
+  return { appr, dep, base };
+}
+function scadPratica(p) { const t = termini(p), s = []; if (!p.dataApprovazione) s.push({ data: t.appr, titolo: `Approvazione del bilancio ${p.esercizio}` }); if (!['inviata', 'evasa'].includes(p.stato)) s.push({ data: t.dep, titolo: `Deposito del bilancio ${p.esercizio} in CCIAA` }); return s; }
+async function caricaXbrl() {
+  try { XB = SL.cloud() ? await SL.coll('bilanci', 'xbrl').lista() : ((JSON.parse(localStorage.getItem('sandalia-bilanci-xbrl-v1') || '{}').bilanci) || []); } catch (e) { XB = []; }
+}
+const xbrlDi = (c, anno) => XB.find(b => c && (String(b.cf || '').toUpperCase() === String(c.cf || '').toUpperCase() || (c.piva && String(b.cf || '') === c.piva)) && +b.anno === +anno) || null;
+const utileXbrl = b => { if (!b || !b.f) return null; const v = b.f['UtilePerditaEsercizio@0d'] ?? b.f['PatrimonioNettoUtilePerditaEsercizio@0i']; return v === undefined || v === null || v === '' ? null : num(v); };
+
+/* ---------------- elenco ---------------- */
+let FST = '';
+function disegnaElenco() {
+  const anni = [...new Set(PR.map(p => +p.esercizio).concat([yy - 1]))].sort((a, b) => b - a), A = $('#f-anno').value || String(yy - 1);
+  $('#f-anno').innerHTML = opz(anni, A);
+  $('#f-st').innerHTML = [['', 'Tutte'], ...Object.entries(STATI).map(([k, v]) => [k, v[0]])].map(([k, t]) => `<button data-fs="${k}" aria-pressed="${FST === k}">${t}</button>`).join('');
+  const L = PR.filter(p => String(p.esercizio) === $('#f-anno').value && (!FST || p.stato === FST)).sort((a, b) => nomeCli(Clienti.byId(a.clienteId)).localeCompare(nomeCli(Clienti.byId(b.clienteId)), 'it'));
+  $('#c-pr').textContent = PR.filter(p => !['inviata', 'evasa'].includes(p.stato)).length || '';
+  $('#pratiche').innerHTML = L.length ? L.map(p => { const c = Clienti.byId(p.clienteId), t = termini(p), d = docStato(p, c); return `<tr class="click" data-p="${esc(p.id)}"><td><b>${esc(nomeCli(c) || '—')}</b></td><td>${esc(p.esercizio)}</td><td>${esc({ micro: 'Micro', abbreviato: 'Abbreviato', ordinario: 'Ordinario' }[p.tipoBil] || '')}${xbrlDi(c, p.esercizio) ? ' <span class="pill ok">XBRL</span>' : ''}</td><td>${p.dataApprovazione ? itDate(p.dataApprovazione) : `<span class="muted">entro ${itDate(t.appr)}</span>`}</td><td class="nowrap">${['inviata', 'evasa'].includes(p.stato) ? `<span class="pill ok">inviata ${itDate(p.dataDeposito)}</span>` : `<b>${itDate(t.dep)}</b><div class="small ${t.dep < oggi() ? 'note err' : 'muted'}">${quando(t.dep)}</div>`}</td><td>${d.ok}/${d.tot}</td><td><span class="pill ${STATI[p.stato]?.[1] || ''}">${STATI[p.stato]?.[0] || ''}</span></td></tr>`; }).join('') : '<tr><td colspan="7"><div class="empty">Nessuna pratica per l’esercizio.</div></td></tr>';
+  const senza = Clienti.tutti().filter(c => c.tipo === 'SC' && c.stato !== 'cessata' && !PR.some(p => p.clienteId === c.id && String(p.esercizio) === $('#f-anno').value));
+  $('#mancanti').innerHTML = senza.length ? `<div class="banner"><p><b>${senza.length} società di capitali</b> senza pratica di deposito per il ${esc($('#f-anno').value)}: ${senza.slice(0, 10).map(c => esc(nomeCli(c))).join(', ')}${senza.length > 10 ? '…' : ''}.</p><button class="btn sm pri" id="crea-tutte">Crea le pratiche</button></div>` : '';
+}
+function docStato(p, c) { const L = DOCS.filter(d => d[2](p, c)); return { tot: L.length, ok: L.filter(d => (p.doc || {})[d[0]]).length }; }
+function nuova(c, anno) {
+  const s = (c.soci || []);
+  return { clienteId: c.id, esercizio: String(anno), chiusura: `${anno}-12-31`, tipoBil: 'abbreviato', termine: '120', stato: 'prep', cciaa: c.cciaa || '', doc: {}, diritti: 62.6, bollo: c.tipo === 'SP' ? 59 : 65,
+    aForma: 'totalitaria', aOrgano: 'AU', aLuogo: 'presso la sede sociale', aOra: '10:00', aPres: c.rappNome || '', capitale: c.capSottoscritto || '', presenti: s.map((x, i) => i), copertura: 'nuovo',
+    prof: SL.studio().profNome || 'Massimiliano Squintu', bolloAut: `Imposta di bollo assolta in modo virtuale tramite la Camera di commercio di ${c.cciaa || '________'}, autorizzazione n. ________ del ________` };
+}
+$('#b-nuova').onclick = () => {
+  const L = Clienti.tutti().filter(c => (c.tipo === 'SC' || c.tipo === 'SP') && c.stato !== 'cessata');
+  const d = dialogo({ titolo: 'Nuova pratica di deposito', size: 'sm', html: `<label class="fld">Società<select id="n-c">${L.map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}</option>`).join('')}</select></label><label class="fld">Esercizio<input id="n-a" class="mono" value="${yy - 1}"></label>`, pulsanti: [{ id: 'ok', t: 'Crea', cls: 'pri' }] });
+  d.on('ok', async () => { const c = Clienti.byId(d.$('#n-c').value), a = +d.$('#n-a').value; if (!c || !a) return; const id = `${c.id}_${a}`; if (PR.some(p => p.id === id)) { d.msg('La pratica esiste già.', 'err'); return; } const p = { id, ...nuova(c, a) }; p.scad = scadPratica(p); await C_PR.salva(p); d.chiudi(); apri(id); });
+};
+document.addEventListener('click', async e => {
+  if (e.target.closest('#crea-tutte')) { const A = +$('#f-anno').value; for (const c of Clienti.tutti().filter(c => c.tipo === 'SC' && c.stato !== 'cessata' && !PR.some(p => p.clienteId === c.id && +p.esercizio === A))) { const p = { id: `${c.id}_${A}`, ...nuova(c, A) }; p.scad = scadPratica(p); await C_PR.salva(p); } toast('Pratiche create.'); return; }
+  const r = e.target.closest('tr[data-p]'); if (r) apri(r.dataset.p);
+});
+$('#f-st').addEventListener('click', e => { const b = e.target.closest('[data-fs]'); if (b) { FST = b.dataset.fs; disegnaElenco(); } });
+$('#f-anno').onchange = disegnaElenco;
+
+/* ---------------- pratica ---------------- */
+const box = () => $('#pr');
+function apri(id) { CUR = JSON.parse(JSON.stringify(PR.find(p => p.id === id) || null)); T.mostra('pratica'); disegnaPratica(); }
+function disegnaPratica() {
+  $('#vuota').hidden = !!CUR; box().hidden = !CUR; if (!CUR) return;
+  const c = Clienti.byId(CUR.clienteId), xb = xbrlDi(c, CUR.esercizio);
+  $('#pr-tit').textContent = `${nomeCli(c)} – bilancio ${CUR.esercizio}`;
+  $('#pr-sub').textContent = [FORMA[c?.forma] || '', c?.cf && 'C.F. ' + c.cf, c?.rea && 'REA ' + c.rea].filter(Boolean).join(' · ');
+  if (CUR.risultato === undefined || CUR.risultato === '') { const u = utileXbrl(xb); if (u !== null) CUR.risultato = u; }
+  scrivi(box(), CUR);
+  aggiorna();
+}
+function aggiorna() {
+  if (!CUR) return; Object.assign(CUR, leggi(box())); const c = Clienti.byId(CUR.clienteId), t = termini(CUR), xb = xbrlDi(c, CUR.esercizio);
+  $('#pr-kpi').innerHTML = `<div class="kpi ${CUR.dataApprovazione ? 'ok' : t.appr < oggi() ? 'err' : ''}"><span class="l">Approvazione</span><span class="v">${CUR.dataApprovazione ? itDate(CUR.dataApprovazione) : itDate(t.appr)}</span><span class="s">${CUR.dataApprovazione ? 'avvenuta' : 'termine di ' + CUR.termine + ' giorni'}</span></div>
+    <div class="kpi ${['inviata', 'evasa'].includes(CUR.stato) ? 'ok' : t.dep < oggi() ? 'err' : 'warn'}"><span class="l">Deposito entro</span><span class="v">${itDate(t.dep)}</span><span class="s">30 giorni dall’${CUR.dataApprovazione ? 'approvazione' : 'approvazione nel termine'}</span></div>
+    <div class="kpi ${xb ? 'ok' : 'warn'}"><span class="l">Bilancio XBRL</span><span class="v">${xb ? 'Presente' : 'Da preparare'}</span><span class="s">${xb ? 'stato: ' + esc(xb.stato || 'bozza') : 'nel modulo Bilancio XBRL'}</span></div>
+    <div class="kpi"><span class="l">Costo del deposito</span><span class="v">${eur(CUR.esente ? 0 : num(CUR.diritti) + num(CUR.bollo))}</span><span class="s">diritti e bollo</span></div>`;
+  const doc = CUR.doc || (CUR.doc = {});
+  if (xb && doc.xbrl === undefined) doc.xbrl = true;
+  $('#pr-doc').innerHTML = DOCS.filter(d => d[2](CUR, c)).map(([k, t]) => `<label class="fld chk"><input type="checkbox" data-doc="${k}" ${doc[k] ? 'checked' : ''}> ${esc(t)}</label>`).join('') + (c && ['SRL', 'SRLS'].includes(c.forma) ? '<p class="note">S.r.l.: l’elenco dei soci non si deposita con il bilancio; si può comunque generare per l’archivio.</p>' : '');
+  $('#pr-costi').innerHTML = `<div class="lm"><div><span>Termine ordinario di deposito</span><span>${itDate(t.dep)}</span></div><div><span>Sanzione per omesso o tardivo deposito (art. 2630 c.c.)</span><span>da 137,34 € a 1.376,00 € per amministratore, ridotta a un terzo se il deposito avviene entro 30 giorni dalla scadenza</span></div></div>`;
+  const R = num(CUR.risultato); $('#h-ris').textContent = R > 0 ? 'Utile' : R < 0 ? 'Perdita' : '';
+  const D = destinazione(); $('#pr-dest').innerHTML = R > 0 ? `<div class="lm" style="max-width:640px">${D.righe.map(([a, b]) => `<div><span>${esc(a)}</span><span>${eur(b)}</span></div>`).join('')}${D.err ? `<div><span class="note err">${esc(D.err)}</span><span></span></div>` : ''}</div>` : R < 0 ? `<p class="note ${num(CUR.capitale) && -R > num(CUR.capitale) / 3 ? 'err' : ''}">${num(CUR.capitale) && -R > num(CUR.capitale) / 3 ? 'La perdita supera un terzo del capitale sociale: verifica gli obblighi degli artt. 2446 e 2482-bis c.c. tenendo conto delle riserve.' : 'Perdita: indica come viene coperta.'}</p>` : '';
+  const S = c ? (c.soci || []) : [], pres = new Set(CUR.presenti || []);
+  $('#pr-soci').innerHTML = S.length ? S.map((x, i) => `<label class="fld chk"><input type="checkbox" data-soc="${i}" ${pres.has(i) ? 'checked' : ''}> ${esc(x.nome)} <span class="muted">· ${esc(x.cf)} · ${fmt(x.quota)}%${x.valore ? ' · ' + eur(x.valore) : ''}${x.diritto && x.diritto !== 'proprieta' ? ' · ' + x.diritto : ''}</span></label>`).join('') : '<p class="note warn">Nessun socio nella scheda del cliente: completali in Clienti per il verbale e l’elenco dei soci.</p>';
+}
+function destinazione() {
+  const R = num(CUR.risultato), cap = num(CUR.capitale), rl = num(CUR.rlEsistente);
+  if (R <= 0) return { righe: [] };
+  const rlAuto = cap ? r2(Math.min(R * 0.05, Math.max(0, cap / 5 - rl))) : r2(R * 0.05);
+  const RL = CUR.dRL === '' || CUR.dRL == null ? rlAuto : num(CUR.dRL), RS = num(CUR.dRS), DV = num(CUR.dDiv);
+  const NU = CUR.dNuovo === '' || CUR.dNuovo == null ? r2(R - RL - RS - DV) : num(CUR.dNuovo);
+  const righe = [['Riserva legale (5% fino a un quinto del capitale)', RL], ['Riserva straordinaria', RS], ['Dividendi ai soci', DV], ['Utili portati a nuovo', NU]].filter(x => x[1]);
+  const tot = r2(RL + RS + DV + NU);
+  return { righe, RL, RS, DV, NU, err: Math.abs(tot - R) > 0.01 ? `La destinazione (${fmt(tot)}) non coincide con l’utile (${fmt(R)}).` : RL < rlAuto - 0.01 ? `La riserva legale minima è ${fmt(rlAuto)}.` : '' };
+}
+box().addEventListener('input', aggiorna);
+box().addEventListener('change', e => { const d = e.target.closest('[data-doc]'); if (d) { CUR.doc[d.dataset.doc] = d.checked; } const s = e.target.closest('[data-soc]'); if (s) { const P = new Set(CUR.presenti || []); s.checked ? P.add(+s.dataset.soc) : P.delete(+s.dataset.soc); CUR.presenti = [...P].sort((a, b) => a - b); } aggiorna(); });
+$('#pr-salva').onclick = async () => { Object.assign(CUR, leggi(box())); CUR.scad = scadPratica(CUR); await C_PR.salva(CUR); toast('Pratica salvata.'); };
+$('#pr-del').onclick = async () => { if (await conferma('Eliminare la pratica di deposito?', { si: 'Elimina', pericolo: true })) { await C_PR.elimina(CUR.id); CUR = null; T.mostra('pratiche'); } };
+$('#b-xbrl').onclick = () => SL.apriModulo('xbrl');
+
+/* ---------------- documenti ---------------- */
+const dataVerb = s => { const [y, m, d] = s.split('-').map(Number); return `${y}, il giorno ${d} del mese di ${MESI[m - 1]}`; };
+function datiSoc(c) { const sede = [c.sedeIndirizzo, [c.sedeCap, c.sedeComune].filter(Boolean).join(' '), c.sedeProv && `(${c.sedeProv})`].filter(Boolean).join(' '); return { sede, cap: num(CUR.capitale || c.capSottoscritto), iv: num(c.capVersato) >= num(c.capSottoscritto) && num(c.capSottoscritto) > 0 }; }
+function corpoVerbale() {
+  const c = Clienti.byId(CUR.clienteId), S = (c.soci || []), P = (CUR.presenti || []).map(i => S[i]).filter(Boolean), d = datiSoc(c), R = num(CUR.risultato), D = destinazione();
+  const pres = CUR.aPres || '________', ruolo = { AU: 'Amministratore unico', CDA: 'Presidente del Consiglio di amministrazione', AMM: 'amministratore' }[CUR.aOrgano];
+  const qPres = P.reduce((s, x) => s + num(x.quota), 0), tipo = { micro: 'in forma semplificata per le micro-imprese ai sensi dell’art. 2435-ter c.c.', abbreviato: 'in forma abbreviata ai sensi dell’art. 2435-bis c.c.', ordinario: 'in forma ordinaria, corredato dalla relazione sulla gestione' }[CUR.tipoBil];
+  const ass = CUR.aForma === 'totalitaria' ? `che l’assemblea si svolge in forma totalitaria ai sensi dell’art. ${c.tipo === 'SC' && !['SPA', 'SAPA'].includes(c.forma) ? '2479-bis' : '2366'}, ultimo comma, c.c., essendo presente l’intero capitale sociale ed essendo informati e presenti tutti gli amministratori${CUR.aSind ? ' e i componenti dell’organo di controllo' : ''}` : `che l’assemblea è stata regolarmente convocata ai sensi dello statuto${CUR.aConv ? ` con avviso del ${itDate(CUR.aConv)}` : ''}`;
+  const delibera = R > 0 ? `<p>– di destinare l’utile d’esercizio di euro ${fmt(R)} come segue: ${D.righe.map(([a, b]) => `euro ${fmt(b)} a ${a.replace(' (5% fino a un quinto del capitale)', '').toLowerCase()}`).join('; ')}${D.DV ? ', da distribuire ai soci in proporzione alle rispettive quote di partecipazione' : ''};</p>` : R < 0 ? `<p>– di ${CUR.copertura === 'riserve' ? `coprire la perdita d’esercizio di euro ${fmt(-R)} mediante l’utilizzo delle riserve disponibili` : CUR.copertura === 'versamenti' ? `coprire la perdita d’esercizio di euro ${fmt(-R)} mediante versamenti dei soci in conto copertura perdite` : `riportare a nuovo la perdita d’esercizio di euro ${fmt(-R)}`};</p>` : '';
+  return `<h1 class="c">VERBALE DI ASSEMBLEA ORDINARIA DEI SOCI</h1><p class="c"><b>${esc(nomeCli(c))}</b><br>${esc(FORMA[c.forma] || '')} – sede in ${esc(d.sede)}<br>Capitale sociale euro ${fmt(d.cap)}${d.iv ? ' interamente versato' : ''} – Codice fiscale e numero di iscrizione al Registro delle imprese ${esc(c.cf || '')}${c.rea ? ' – R.E.A. ' + esc(c.rea) : ''}</p>
+  <p>L’anno ${CUR.aDato ? dataVerb(CUR.aDato) : '________'}, alle ore ${esc(CUR.aOra || '____')}, ${esc(CUR.aLuogo || 'presso la sede sociale')}, si è riunita l’assemblea ordinaria dei soci della società per discutere e deliberare sul seguente</p>
+  <p class="c"><b>ORDINE DEL GIORNO</b></p><p>1. Approvazione del bilancio dell’esercizio chiuso al ${itDate(CUR.chiusura)}${CUR.tipoBil === 'ordinario' ? ', relazione sulla gestione' : ''}${CUR.aSind ? ', relazione dell’organo di controllo' : ''}${CUR.aRev ? ', relazione del revisore legale' : ''} e deliberazioni conseguenti;<br>2. Varie ed eventuali.</p>
+  <p>Assume la presidenza dell’assemblea, ai sensi dello statuto, ${esc(pres)}, nella sua qualità di ${ruolo}, il quale chiama a fungere da segretario ${esc(CUR.aSegr || '________')}, che accetta.</p>
+  <p>Il Presidente constata e dà atto: ${ass}; che sono presenti, in proprio o per delega, i soci titolari complessivamente del ${fmt(qPres)}% del capitale sociale, e precisamente:</p>
+  <table><thead><tr><th>Socio</th><th>Codice fiscale</th><th class="n">Quota %</th><th class="n">Valore nominale</th></tr></thead><tbody>${P.map(x => `<tr><td>${esc(x.nome)}</td><td>${esc(x.cf)}</td><td class="n">${fmt(x.quota)}</td><td class="n">${x.valore ? fmt(x.valore) : ''}</td></tr>`).join('') || '<tr><td colspan="4">________</td></tr>'}</tbody></table>
+  <p>che è presente l’organo amministrativo nella persona di ${esc(pres)}${CUR.aSind ? '; che è presente l’organo di controllo' : ''}; che tutti gli intervenuti si dichiarano sufficientemente informati sugli argomenti all’ordine del giorno e nessuno si oppone alla loro trattazione. Dichiara pertanto l’assemblea validamente costituita e atta a deliberare.</p>
+  <p>Sul primo punto all’ordine del giorno il Presidente illustra il bilancio dell’esercizio chiuso al ${itDate(CUR.chiusura)}, redatto ${tipo}, composto da stato patrimoniale, conto economico${CUR.tipoBil === 'ordinario' ? ', rendiconto finanziario' : ''} e nota integrativa, che evidenzia ${R > 0 ? `un utile d’esercizio di euro ${fmt(R)}` : R < 0 ? `una perdita d’esercizio di euro ${fmt(-R)}` : 'un risultato in pareggio'}.${CUR.aSind ? ' Viene data lettura della relazione dell’organo di controllo.' : ''}${CUR.aRev ? ' Viene data lettura della relazione del revisore legale.' : ''}</p>
+  <p>Dopo esauriente discussione, l’assemblea, all’unanimità dei presenti,</p><p class="c"><b>DELIBERA</b></p>
+  <p>– di approvare il bilancio dell’esercizio chiuso al ${itDate(CUR.chiusura)} così come predisposto dall’organo amministrativo;</p>${delibera}
+  ${CUR.aExtra ? `<p>${esc(CUR.aExtra).replace(/\n/g, '<br>')}</p>` : '<p>Sul secondo punto all’ordine del giorno nessuno chiede la parola.</p>'}
+  <p>Null’altro essendovi da deliberare e nessuno chiedendo la parola, il Presidente dichiara chiusa l’assemblea alle ore ________, previa redazione, lettura e approvazione del presente verbale.</p>
+  <div class="firma"><div>Il Presidente<i>${esc(pres)}</i></div><div>Il Segretario<i>${esc(CUR.aSegr || '')}</i></div></div>
+  ${CUR.prof ? `<p class="small" style="margin-top:22pt">${esc(dichCopia())}</p>` : ''}${CUR.bolloAut ? `<p class="small">${esc(CUR.bolloAut)}</p>` : ''}`;
+}
+const profTesto = () => `${CUR.prof || '________'}${CUR.profAlbo ? `, iscritto all’albo dei ${CUR.profAlbo}` : ''}${CUR.profNum ? ` al n. ${CUR.profNum}` : ''}`;
+const dichCopia = () => `Il sottoscritto ${profTesto()}, ai sensi dell’art. 31, comma 2-quinquies, della legge 340/2000, dichiara che il presente documento è conforme all’originale depositato presso la società.`;
+function corpoSoci() {
+  const c = Clienti.byId(CUR.clienteId), S = c.soci || [], d = datiSoc(c), data = CUR.dataApprovazione || CUR.aDato || oggi();
+  return `<h1 class="c">ELENCO DEI SOCI</h1><p class="c"><b>${esc(nomeCli(c))}</b> – ${esc(FORMA[c.forma] || '')}<br>Sede in ${esc(d.sede)} – C.F. ${esc(c.cf || '')}${c.rea ? ' – R.E.A. ' + esc(c.rea) : ''} – Capitale sociale euro ${fmt(d.cap)}</p>
+  <p>Elenco dei soci e dei titolari di diritti sulle ${['SPA', 'SAPA'].includes(c.forma) ? 'azioni' : 'quote'} alla data del ${itDate(data)}, data di approvazione del bilancio dell’esercizio chiuso al ${itDate(CUR.chiusura)}.</p>
+  <table><thead><tr><th>Socio</th><th>Codice fiscale</th><th>Domicilio o sede</th><th>Diritto</th><th class="n">Quota %</th><th class="n">Valore nominale</th></tr></thead><tbody>${S.map(x => `<tr><td>${esc(x.nome)}</td><td>${esc(x.cf)}</td><td>${esc([x.indirizzo, x.cap, x.comune, x.prov && `(${x.prov})`].filter(Boolean).join(' '))}</td><td>${esc({ proprieta: 'Proprietà', nuda: 'Nuda proprietà', usufrutto: 'Usufrutto', comproprieta: 'Comproprietà', pegno: 'Pegno' }[x.diritto] || 'Proprietà')}</td><td class="n">${fmt(x.quota)}</td><td class="n">${x.valore ? fmt(x.valore) : ''}</td></tr>`).join('')}<tr class="tot"><td colspan="4">Totale</td><td class="n">${fmt(S.filter(x => !['usufrutto', 'pegno'].includes(x.diritto)).reduce((s, x) => s + num(x.quota), 0))}</td><td class="n">${fmt(S.filter(x => !['usufrutto', 'pegno'].includes(x.diritto)).reduce((s, x) => s + num(x.valore), 0))}</td></tr></tbody></table>
+  <div class="firma"><div>Data<i>${itDate(data)}</i></div><div>Il legale rappresentante<i>${esc(c.rappNome || '')}</i></div></div>${CUR.prof ? `<p class="small" style="margin-top:22pt">${esc(dichCopia())}</p>` : ''}${CUR.bolloAut ? `<p class="small">${esc(CUR.bolloAut)}</p>` : ''}`;
+}
+function corpoConf() {
+  const c = Clienti.byId(CUR.clienteId);
+  return `<h1 class="c">DICHIARAZIONI DI CONFORMITÀ</h1><p class="c">${esc(nomeCli(c))} – C.F. ${esc(c.cf || '')} – Bilancio dell’esercizio chiuso al ${itDate(CUR.chiusura)}</p>
+  <h2>Bilancio in formato XBRL</h2><p>Il sottoscritto ${esc(profTesto())}, ai sensi dell’art. 31, comma 2-quinquies, della legge 340/2000, dichiara che il documento informatico in formato XBRL contenente lo stato patrimoniale, il conto economico${CUR.tipoBil === 'ordinario' ? ', il rendiconto finanziario' : ''} e la nota integrativa è conforme ai corrispondenti documenti originali depositati presso la società.</p>
+  <h2>Verbale di approvazione e altri documenti</h2><p>Il sottoscritto ${esc(profTesto())}, ai sensi dell’art. 31, comma 2-quinquies, della legge 340/2000, dichiara che il verbale di assemblea del ${itDate(CUR.dataApprovazione || CUR.aDato)}${CUR.tipoBil === 'ordinario' ? ', la relazione sulla gestione' : ''}${CUR.aSind ? ', la relazione dell’organo di controllo' : ''}${CUR.aRev ? ', la relazione del revisore legale' : ''} allegati alla pratica sono conformi agli originali depositati presso la società.</p>
+  <h2>Incarico</h2><p>Il sottoscritto dichiara di non aver ricevuto la revoca dell’incarico conferitogli dal legale rappresentante della società per il deposito del bilancio.</p>
+  <p>${esc(CUR.bolloAut || '')}</p><div class="firma"><div>Data<i>${itDate(oggi())}</i></div><div>Il professionista incaricato (firmato digitalmente)<i>${esc(CUR.prof || '')}</i></div></div>`;
+}
+function corpoRiep() {
+  const c = Clienti.byId(CUR.clienteId), t = termini(CUR);
+  return `<h1>Pratica di deposito del bilancio ${esc(CUR.esercizio)}</h1><p><b>${esc(nomeCli(c))}</b> · C.F. ${esc(c.cf || '')} · CCIAA ${esc(CUR.cciaa || '')}</p>
+  <div class="kv"><div>Chiusura dell’esercizio</div><div>${itDate(CUR.chiusura)}</div><div>Bilancio</div><div>${esc(CUR.tipoBil)}</div><div>Approvazione</div><div>${CUR.dataApprovazione ? itDate(CUR.dataApprovazione) : 'entro ' + itDate(t.appr)}</div><div>Deposito entro</div><div>${itDate(t.dep)}</div><div>Stato</div><div>${STATI[CUR.stato]?.[0] || ''}${CUR.dataDeposito ? ' il ' + itDate(CUR.dataDeposito) : ''}${CUR.protocollo ? ' · prot. ' + esc(CUR.protocollo) : ''}</div><div>Diritti e bollo</div><div>${CUR.esente ? 'esente' : `${fmt(CUR.diritti)} + ${fmt(CUR.bollo)} = ${fmt(num(CUR.diritti) + num(CUR.bollo))} €`}</div></div>
+  <h2>Documenti</h2><table><tbody>${DOCS.filter(d => d[2](CUR, c)).map(([k, x]) => `<tr><td>${(CUR.doc || {})[k] ? '☑' : '☐'}</td><td>${esc(x)}</td></tr>`).join('')}</tbody></table>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-gen]'); if (!b || !CUR) return; Object.assign(CUR, leggi(box()));
+  const c = Clienti.byId(CUR.clienteId), nome = String(nomeCli(c)).replace(/[^\w]+/g, '-'), W = $('#g-word').checked;
+  const [tit, corpo, file] = { verbale: ['Verbale di assemblea', corpoVerbale, `verbale-approvazione-bilancio-${CUR.esercizio}_${nome}.doc`], soci: ['Elenco dei soci', corpoSoci, `elenco-soci-${CUR.esercizio}_${nome}.doc`], conf: ['Dichiarazioni di conformità', corpoConf, `dichiarazioni-conformita-${CUR.esercizio}_${nome}.doc`], riep: ['Pratica di deposito', corpoRiep, `pratica-deposito-${CUR.esercizio}_${nome}.doc`] }[b.dataset.gen];
+  if (W && b.dataset.gen !== 'riep') word(file, tit, corpo()); else documento(tit, corpo(), { senzaIntestazione: b.dataset.gen !== 'riep' });
+});
+
+const T = SL.tabs($('#tabs'), t => { if (t === 'pratica') disegnaPratica(); else disegnaElenco(); });
+C_PR.ascolta(L => { PR = L; if (T.attiva() === 'pratiche') disegnaElenco(); });
+Clienti.onChange(() => { if (T.attiva() === 'pratiche') disegnaElenco(); else if (CUR) aggiorna(); });
+await caricaXbrl(); disegnaElenco();
+window.SL_SOGGETTO = () => CUR ? nomeCli(Clienti.byId(CUR.clienteId)) : '';
+window.SL_ANNO = () => CUR ? CUR.esercizio : $('#f-anno').value;
+})();
+</script>

@@ -1,0 +1,178 @@
+<!--@app giorn-->
+<!--@titolo Libro giornale-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Contabilità</p><h1>Libro giornale</h1>
+        <p class="lead">Stampa autonoma del giornale dalle registrazioni della Contabilità Ordinaria o Semplificata: numerazione progressiva delle pagine per anno, numero di riga e di registrazione, riporti a ogni pagina e registro delle stampe definitive.</p></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="stampa">Stampa</button><button data-tab="registro">Stampe definitive<span class="c" id="c-st"></span></button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <section data-pane="stampa">
+    <div class="card">
+      <div class="fg">
+        <div class="w2" id="cli"></div>
+        <label class="fld">Contabilità<select id="regime"><option value="ord">Ordinaria</option><option value="semp">Semplificata</option></select></label>
+        <label class="fld">Esercizio<select id="anno"></select></label>
+        <div class="fld" style="justify-content:flex-end"><button class="btn pri" id="b-leggi">Leggi le registrazioni</button></div>
+      </div>
+      <p class="msg" id="msg" role="status"></p>
+    </div>
+    <div class="card" id="box" hidden>
+      <div class="kpis" id="kpi"></div>
+      <div id="anom"></div>
+      <fieldset><legend>Impostazioni della stampa</legend><div class="fg">
+        <label class="fld">Dal<input type="date" id="dal"></label><label class="fld">Al<input type="date" id="al"></label>
+        <label class="fld">Prima pagina<input id="pag" type="number" min="1"><span class="h" id="pag-h"></span></label>
+        <label class="fld">Prima riga<input id="riga" type="number" min="1"><span class="h">Calcolata dalle registrazioni precedenti.</span></label>
+        <label class="fld">Formato<select id="orient"><option value="p">A4 verticale</option><option value="l">A4 orizzontale</option></select></label>
+        <label class="fld chk"><input type="checkbox" id="note" checked> Descrizione dell’operazione su ogni riga</label>
+        <label class="fld chk"><input type="checkbox" id="chiusura" checked> Comprendi apertura e chiusura dei conti</label>
+      </div></fieldset>
+      <div class="row"><button class="btn pri" id="b-pdf">Genera il PDF</button><button class="btn" id="b-print">Stampa</button><button class="btn" id="b-csv">Esporta Excel</button><button class="btn" id="b-def" disabled>Registra come stampa definitiva</button><span class="msg" id="msg2"></span></div>
+      <div id="bollo"></div>
+      <h3 style="margin-top:6px">Anteprima</h3>
+      <div class="tw tall"><table class="t" id="prev"></table></div>
+    </div>
+  </section>
+  <section data-pane="registro" class="card" hidden>
+    <h2>Registro delle stampe definitive</h2><p class="sub">Pagine e righe già stampate in via definitiva: la stampa successiva riparte dalla pagina seguente.</p>
+    <div id="registro"></div>
+  </section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, fmt, r2, oggi, itDate, coll, Clienti, nomeCli, selCliente, opz, toast, csv, documento, conferma } = SL;
+await SL.avvia();
+const C_ST = coll('stampe');
+let STAMPE = [], G = null, RIGHE = [], ULTIMO = null;
+const yy = +oggi().slice(0, 4);
+$('#anno').innerHTML = opz([yy - 2, yy - 1, yy], yy - 1);
+const regimeDi = id => { try { return SL.portale().regimeCliente(id); } catch (e) { return ''; } };
+const CLI = selCliente($('#cli'), { etichetta: 'Cliente', filtro: c => ['ord', 'semp'].includes(regimeDi(c.id)) || c.ordId || c.sempId, onChange: () => { const r = regimeDi(CLI.value); if (r === 'ord' || r === 'semp') $('#regime').value = r; G = null; $('#box').hidden = true; } });
+{ const r = regimeDi(CLI.value); if (r === 'ord' || r === 'semp') $('#regime').value = r; }
+
+async function leggi() {
+  const c = CLI.cliente(); if (!c) { toast('Scegli il cliente.'); return; }
+  const P = SL.portale(); if (!P || !P.giornale) { $('#msg').textContent = 'Apri il modulo dal portale aggiornato.'; return; }
+  $('#b-leggi').disabled = true; $('#msg').className = 'msg'; $('#msg').textContent = 'Lettura delle registrazioni dalla contabilità…';
+  try {
+    const r = await P.giornale($('#regime').value, c.id, { anno: +$('#anno').value });
+    if (r.errore) { $('#msg').className = 'msg err'; $('#msg').textContent = r.errore; $('#box').hidden = true; return; }
+    G = r; $('#msg').className = 'msg ok'; $('#msg').textContent = `${r.registrazioni.length} registrazioni lette da ${r.regime === 'semp' ? 'Contabilità Semplificata' : 'Contabilità Ordinaria'}.`;
+    const A = String(G.anno), st = STAMPE.filter(s => s.clienteId === c.id && String(s.anno) === A && s.regime === G.regime).sort((a, b) => b.al.localeCompare(a.al));
+    ULTIMO = st[0] || null;
+    $('#dal').value = ULTIMO ? SL.addDays(ULTIMO.al, 1) : `${A}-01-01`; $('#al').value = `${A}-12-31`;
+    $('#pag').value = ULTIMO ? ULTIMO.pagFin + 1 : 1;
+    $('#pag-h').textContent = ULTIMO ? `Ultima stampa definitiva: pagine ${A}/${ULTIMO.pagIni}–${ULTIMO.pagFin} fino al ${itDate(ULTIMO.al)}.` : 'Nessuna stampa definitiva per l’esercizio.';
+    $('#box').hidden = false; prepara();
+  } catch (e) { $('#msg').className = 'msg err'; $('#msg').textContent = 'Lettura non riuscita: ' + (e.message || e); }
+  finally { $('#b-leggi').disabled = false; }
+}
+/* righe della stampa con numerazione di registrazione e di riga sull'intero esercizio */
+function prepara() {
+  if (!G) return;
+  const dal = $('#dal').value, al = $('#al').value, chius = $('#chiusura').checked;
+  const regs = G.registrazioni.filter(r => chius || !['AP', 'CHI'].includes(r.causale));
+  let nReg = 0, nRiga = 0, rigaIni = null; RIGHE = [];
+  const sbil = [];
+  for (const r of regs) {
+    nReg++;
+    const D = r2(r.righe.reduce((s, x) => s + x.dare, 0)), A = r2(r.righe.reduce((s, x) => s + x.avere, 0));
+    if (Math.abs(D - A) > 0.005) sbil.push({ r, D, A });
+    const dentro = r.data >= dal && r.data <= al;
+    r.righe.forEach((x, i) => {
+      nRiga++; if (!dentro) return; if (rigaIni === null) rigaIni = nRiga;
+      const doc = [r.numDoc && `n. ${r.numDoc}`, r.dataDoc && r.dataDoc !== r.data && `del ${itDate(r.dataDoc)}`].filter(Boolean).join(' ');
+      const testo = [r.causaleDesc, doc, r.anag, r.descr].filter(Boolean).join(' – ');
+      RIGHE.push({ riga: nRiga, data: i === 0 ? itDate(r.data) : '', reg: i === 0 ? String(nReg) : '', op: i === 0 || $('#note').checked ? testo + (x.nota && x.nota !== r.descr ? ` (${x.nota})` : '') : '', prima: i === 0, conto: x.conto, desc: x.desc, dare: x.dare, avere: x.avere });
+    });
+  }
+  if (!$('#riga').dataset.man) $('#riga').value = rigaIni || 1;
+  const off = (+$('#riga').value || 1) - (rigaIni || 1); if (off) RIGHE.forEach(x => x.riga += off);
+  const D = r2(RIGHE.reduce((s, x) => s + x.dare, 0)), A = r2(RIGHE.reduce((s, x) => s + x.avere, 0));
+  const nr = new Set(RIGHE.filter(x => x.reg).map(x => x.reg)).size;
+  $('#kpi').innerHTML = `<div class="kpi"><span class="l">Registrazioni nel periodo</span><span class="v">${nr}</span><span class="s">${RIGHE.length} righe</span></div><div class="kpi"><span class="l">Totale dare</span><span class="v">${fmt(D)}</span></div><div class="kpi"><span class="l">Totale avere</span><span class="v">${fmt(A)}</span></div><div class="kpi ${sbil.length ? 'err' : 'ok'}"><span class="l">Registrazioni non quadrate</span><span class="v">${sbil.length}</span><span class="s">${sbil.length ? 'da correggere in contabilità' : 'tutte quadrate'}</span></div>`;
+  $('#anom').innerHTML = sbil.length ? `<div class="banner err"><p><b>Registrazioni con dare diverso da avere:</b> ${sbil.slice(0, 8).map(x => `${itDate(x.r.data)} ${esc(x.r.causaleDesc)} ${esc(x.r.numDoc || '')} (dare ${fmt(x.D)}, avere ${fmt(x.A)})`).join('; ')}${sbil.length > 8 ? ` e altre ${sbil.length - 8}` : ''}.</p></div>` : '';
+  const pagine = Math.max(1, Math.ceil(RIGHE.length / ($('#orient').value === 'l' ? 30 : 44)));
+  const sc = G.azienda.forma && /^(SRL|SRLS|SPA|SAPA)$/.test(G.azienda.forma), tariffa = sc ? 16 : 32;
+  $('#bollo').innerHTML = `<p class="note">Stima dell’imposta di bollo: ${G.registrazioni.length} registrazioni nell’esercizio → <b>${Math.ceil(Math.max(1, G.registrazioni.length) / 2500)} × ${tariffa},00 €</b> per il giornale conservato in modo elettronico (ogni 2.500 registrazioni, codice tributo 2501, entro 120 giorni dalla chiusura); circa ${pagine} pagine → <b>${Math.ceil(pagine / 100)} × ${tariffa},00 €</b> se stampato su carta (ogni 100 pagine). ${sc ? 'Società di capitali: 16 €.' : 'Soggetti diversi dalle società di capitali: 32 €.'} La stampa o la conservazione va eseguita entro il terzo mese successivo al termine di presentazione della dichiarazione dei redditi.</p>`;
+  $('#prev').innerHTML = `<thead><tr><th>Riga</th><th>Data</th><th>Reg.</th><th>Operazione</th><th>Conto</th><th>Descrizione del conto</th><th class="num">Dare</th><th class="num">Avere</th></tr></thead><tbody>${RIGHE.slice(0, 400).map(x => `<tr${x.prima ? ' style="border-top:2px solid var(--line)"' : ''}><td class="mono small">${x.riga}</td><td class="nowrap">${x.data}</td><td class="mono">${x.reg}</td><td class="small">${esc(x.op)}</td><td class="mono">${esc(x.conto)}</td><td>${esc(x.desc)}</td><td class="num">${x.dare ? fmt(x.dare) : ''}</td><td class="num">${x.avere ? fmt(x.avere) : ''}</td></tr>`).join('')}${RIGHE.length > 400 ? `<tr><td colspan="8" class="small muted">… altre ${RIGHE.length - 400} righe nel PDF.</td></tr>` : ''}<tr class="tot"><td colspan="6">Totale del periodo</td><td class="num">${fmt(D)}</td><td class="num">${fmt(A)}</td></tr></tbody>`;
+  $('#b-def').disabled = true;
+}
+['#dal', '#al', '#note', '#chiusura', '#orient'].forEach(s => $(s).addEventListener('change', () => prepara()));
+$('#riga').addEventListener('input', () => { $('#riga').dataset.man = '1'; prepara(); });
+
+/* ---------------- PDF con riporti ---------------- */
+let ULTIMA_PAG = null;
+async function pdf() {
+  if (!RIGHE.length) { toast('Nessuna riga nel periodo.'); return; }
+  $('#msg2').textContent = 'Preparazione del PDF…';
+  try {
+    const jsPDF = await SL.jspdf(), land = $('#orient').value === 'l', doc = new jsPDF({ orientation: land ? 'landscape' : 'portrait', unit: 'mm', format: 'a4' });
+    const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), A = String(G.anno), p0 = +$('#pag').value || 1;
+    let pag = p0 - 1, rD = 0, rA = 0, pD = 0, pA = 0;
+    const az = G.azienda, f = n => fmt(n);
+    const testata = () => {
+      pag++;
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(az.den || '', 12, 11);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.text([az.sede, [az.cf && 'C.F. ' + az.cf, az.piva && az.piva !== az.cf && 'P.IVA ' + az.piva].filter(Boolean).join(' - ')].filter(Boolean), 12, 15);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(`LIBRO GIORNALE ${A}`, W - 12, 11, { align: 'right' });
+      doc.setFontSize(9); doc.text(`Pag. ${A}/${pag}`, W - 12, 16, { align: 'right' });
+      doc.setDrawColor(14, 33, 49); doc.setLineWidth(0.4); doc.line(12, 19, W - 12, 19);
+      if (rD || rA) { doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.text('Riporto', W - 70, 23.5); doc.text(f(rD), W - 36, 23.5, { align: 'right' }); doc.text(f(rA), W - 13, 23.5, { align: 'right' }); }
+    };
+    const piede = () => {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8); const y = H - 10;
+      doc.setDrawColor(180); doc.setLineWidth(0.2); doc.line(12, y - 4, W - 12, y - 4);
+      doc.text('A riportare', W - 70, y); doc.text(f(rD), W - 36, y, { align: 'right' }); doc.text(f(rA), W - 13, y, { align: 'right' });
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.text(`Totali della pagina: dare ${f(pD)} - avere ${f(pA)}`, 12, y); pD = pA = 0;
+    };
+    const cw = land ? { 0: 13, 1: 17, 2: 11, 3: 86, 4: 20, 5: 70, 6: 28, 7: 28 } : { 0: 11, 1: 16, 2: 10, 3: 58, 4: 17, 5: 42, 6: 21, 7: 21 };
+    doc.autoTable({
+      startY: 26, margin: { top: 26, bottom: 18, left: 12, right: 12 }, theme: 'plain', rowPageBreak: 'avoid',
+      head: [['Riga', 'Data', 'Reg.', 'Operazione', 'Conto', 'Descrizione del conto', 'Dare', 'Avere']],
+      body: RIGHE.map(x => [String(x.riga), x.data, x.reg, x.op, x.conto, x.desc, x.dare ? f(x.dare) : '', x.avere ? f(x.avere) : '']),
+      styles: { fontSize: land ? 7.4 : 6.8, cellPadding: 0.9, overflow: 'linebreak', valign: 'top' },
+      headStyles: { fillColor: [14, 33, 49], textColor: 255, fontStyle: 'bold', fontSize: 6.8 },
+      columnStyles: Object.fromEntries(Object.entries(cw).map(([k, w]) => [k, { cellWidth: w, halign: k >= 6 ? 'right' : 'left' }])),
+      willDrawPage: () => testata(),
+      didParseCell: h => { if (h.section === 'body' && RIGHE[h.row.index] && RIGHE[h.row.index].prima) { h.cell.styles.lineWidth = { top: 0.15, right: 0, bottom: 0, left: 0 }; h.cell.styles.lineColor = [190, 200, 210]; } },
+      didDrawCell: h => { if (h.section !== 'body') return; const x = RIGHE[h.row.index]; if (h.column.index === 6) { rD = r2(rD + x.dare); pD = r2(pD + x.dare); } if (h.column.index === 7) { rA = r2(rA + x.avere); pA = r2(pA + x.avere); } },
+      didDrawPage: () => piede()
+    });
+    ULTIMA_PAG = { pagIni: p0, pagFin: pag, rigaIni: RIGHE[0].riga, rigaFin: RIGHE[RIGHE.length - 1].riga, dare: rD, avere: rA };
+    await SL.salvaPdf(doc, `libro-giornale_${(az.den || 'azienda').replace(/[^\w]+/g, '-')}_${A}_${$('#dal').value}_${$('#al').value}.pdf`);
+    $('#msg2').textContent = `PDF pronto: pagine ${A}/${p0}–${A}/${pag}.`; $('#b-def').disabled = false;
+  } catch (e) { $('#msg2').textContent = 'PDF non riuscito: ' + (e.message || e); }
+}
+$('#b-pdf').onclick = pdf;
+$('#b-print').onclick = () => {
+  if (!RIGHE.length) return; const az = G.azienda;
+  documento(`Libro giornale ${G.anno}`, `<h1>Libro giornale ${G.anno}</h1><p class="small">${esc(az.den)} · ${esc(az.sede)} · C.F. ${esc(az.cf)}${az.piva && az.piva !== az.cf ? ' · P.IVA ' + esc(az.piva) : ''} · dal ${itDate($('#dal').value)} al ${itDate($('#al').value)}</p><table><thead><tr><th>Riga</th><th>Data</th><th>Reg.</th><th>Operazione</th><th>Conto</th><th>Descrizione</th><th class="n">Dare</th><th class="n">Avere</th></tr></thead><tbody>${RIGHE.map(x => `<tr><td>${x.riga}</td><td>${x.data}</td><td>${x.reg}</td><td>${esc(x.op)}</td><td>${esc(x.conto)}</td><td>${esc(x.desc)}</td><td class="n">${x.dare ? fmt(x.dare) : ''}</td><td class="n">${x.avere ? fmt(x.avere) : ''}</td></tr>`).join('')}<tr class="tot"><td colspan="6">Totale</td><td class="n">${fmt(RIGHE.reduce((s, x) => s + x.dare, 0))}</td><td class="n">${fmt(RIGHE.reduce((s, x) => s + x.avere, 0))}</td></tr></tbody></table>`, { orizzontale: $('#orient').value === 'l', senzaIntestazione: true });
+};
+$('#b-csv').onclick = () => { if (!RIGHE.length) return; csv(`libro-giornale_${G.anno}.csv`, ['Riga', 'Data', 'Registrazione', 'Operazione', 'Conto', 'Descrizione del conto', 'Dare', 'Avere'], RIGHE.map(x => [x.riga, x.data, x.reg, x.op, x.conto, x.desc, x.dare, x.avere])); };
+$('#b-def').onclick = async () => {
+  const c = CLI.cliente(); if (!c || !ULTIMA_PAG) return;
+  if (!await conferma(`Registrare la stampa definitiva dal ${itDate($('#dal').value)} al ${itDate($('#al').value)}, pagine ${G.anno}/${ULTIMA_PAG.pagIni}–${ULTIMA_PAG.pagFin}? La prossima stampa ripartirà dalla pagina ${ULTIMA_PAG.pagFin + 1}.`, { si: 'Registra' })) return;
+  await C_ST.salva({ clienteId: c.id, regime: G.regime, anno: G.anno, dal: $('#dal').value, al: $('#al').value, ...ULTIMA_PAG, nReg: new Set(RIGHE.filter(x => x.reg).map(x => x.reg)).size, data: oggi(), den: G.azienda.den });
+  toast('Stampa definitiva registrata.'); $('#b-def').disabled = true;
+};
+
+/* ---------------- registro delle stampe ---------------- */
+function disegnaRegistro() {
+  const L = STAMPE.slice().sort((a, b) => String(b.data).localeCompare(String(a.data)));
+  $('#c-st').textContent = L.length || '';
+  $('#registro').innerHTML = L.length ? `<div class="tw"><table class="t"><thead><tr><th>Cliente</th><th>Esercizio</th><th>Periodo</th><th>Pagine</th><th>Righe</th><th class="num">Totale dare</th><th>Stampato il</th><th></th></tr></thead><tbody>${L.map(s => `<tr><td><b>${esc(nomeCli(Clienti.byId(s.clienteId)) || s.den)}</b><div class="small muted">${s.regime === 'semp' ? 'Semplificata' : 'Ordinaria'}</div></td><td>${s.anno}</td><td>${itDate(s.dal)} – ${itDate(s.al)}</td><td class="mono">${s.anno}/${s.pagIni} – ${s.anno}/${s.pagFin}</td><td class="mono">${s.rigaIni}–${s.rigaFin}</td><td class="num">${fmt(s.dare)}</td><td>${itDate(s.data)}</td><td class="act"><button class="btn sm danger" data-del="${esc(s.id)}">Annulla</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nessuna stampa definitiva registrata.</div>';
+}
+$('#registro').addEventListener('click', async e => { const b = e.target.closest('[data-del]'); if (b && await conferma('Annullare la registrazione della stampa definitiva? Le pagine torneranno disponibili.', { si: 'Annulla stampa', pericolo: true })) C_ST.elimina(b.dataset.del); });
+$('#b-leggi').onclick = leggi;
+const T = SL.tabs($('#tabs'), t => { if (t === 'registro') disegnaRegistro(); });
+C_ST.ascolta(L => { STAMPE = L; disegnaRegistro(); });
+window.SL_SOGGETTO = () => nomeCli(CLI.cliente()); window.SL_ANNO = () => $('#anno').value;
+})();
+</script>

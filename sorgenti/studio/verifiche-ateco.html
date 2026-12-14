@@ -1,0 +1,224 @@
+<!--@app chk-->
+<!--@titolo Verifiche e catalogo ATECO-->
+<!--@dati ateco,comuni-->
+<header class="top">
+  <div class="top-in">
+    <div class="top-r">
+      <div><p class="eyebrow">Adempimenti dello Studio</p><h1>Verifiche e catalogo ATECO</h1>
+        <p class="lead">Validazione formale di codici fiscali e partite IVA (con omocodia e decodifica), calcolo del codice fiscale, controllo dell’intera anagrafica dei clienti e catalogo ATECO 2025 completo, con note esplicative e raccordo con l’ATECO 2007.</p></div>
+    </div>
+    <nav class="tabs" id="tabs"><button data-tab="ver">Verifica codici</button><button data-tab="calc">Calcolo del codice fiscale</button><button data-tab="anag">Controllo dell’anagrafica<span class="c" id="c-anag"></span></button><button data-tab="ateco">Catalogo ATECO 2025</button><button data-tab="conv">ATECO 2007 → 2025</button></nav>
+  </div>
+</header>
+<main class="wrap">
+  <section data-pane="ver">
+    <div class="card"><div class="row"><input class="srch mono" id="v-in" style="max-width:420px;font-size:17px;letter-spacing:.06em" placeholder="Codice fiscale o partita IVA" autocomplete="off" maxlength="20"><button class="btn pri" id="v-ok">Verifica</button></div><div id="v-out"></div></div>
+    <div class="card"><h2>Verifica di un elenco</h2><p class="sub">Incolla un codice per riga (anche da Excel): ogni codice viene controllato e il risultato si può esportare.</p><textarea id="l-in" class="mono" style="min-height:120px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg)"></textarea><div class="row"><button class="btn" id="l-ok">Verifica l’elenco</button><button class="btn" id="l-csv" disabled>Esporta Excel</button></div><div id="l-out"></div></div>
+  </section>
+  <section data-pane="calc" class="card" hidden>
+    <div class="fg"><label class="fld">Cognome<input id="c-cog"></label><label class="fld">Nome<input id="c-nom"></label><label class="fld">Sesso<select id="c-ses"><option value="M">M</option><option value="F">F</option></select></label><label class="fld">Data di nascita<input type="date" id="c-dat"></label>
+      <label class="fld w2">Comune o Stato estero di nascita<input id="c-com" list="dl-com" autocomplete="off" placeholder="Scrivi il nome e scegli"><datalist id="dl-com"></datalist></label></div>
+    <div id="c-out"></div>
+    <p class="note">Il codice calcolato è quello «teorico»: in caso di omocodia l’Agenzia delle Entrate attribuisce un codice diverso. Fa fede il codice rilasciato dall’Agenzia.</p>
+  </section>
+  <section data-pane="anag" class="card" hidden>
+    <div class="row sp"><div><h2>Controllo dell’anagrafica dei clienti</h2><p class="sub">Codici fiscali e partite IVA di clienti, rappresentanti, intermediari e soci; coerenza con i dati di nascita; codici ATECO 2025.</p></div><div class="row"><button class="btn" id="a-csv">Esporta Excel</button><button class="btn pri" id="a-ok">Controlla ora</button></div></div>
+    <div class="kpis" id="a-kpi"></div><div id="a-out"></div>
+  </section>
+  <section data-pane="ateco" hidden>
+    <div class="card"><div class="row"><input class="srch" id="t-q" style="max-width:520px" type="search" placeholder="Cerca per codice, descrizione o attività (es. 69.20, bar, consulenza informatica)" autocomplete="off"><span class="note" id="t-n"></span></div><div id="t-res"></div></div>
+    <div class="cols"><div class="card"><h2>Struttura della classificazione</h2><div class="tree" id="t-tree" style="max-height:70vh;overflow:auto"></div></div><div class="card" id="t-det"><div class="empty">Scegli una voce per vederne il dettaglio.</div></div></div>
+  </section>
+  <section data-pane="conv" class="card" hidden>
+    <div class="row"><input class="srch mono" id="k-in" placeholder="Codice ATECO 2007 (es. 69.20.13)"><button class="btn pri" id="k-ok">Converti</button></div><div id="k-out"></div>
+    <h3 style="margin-top:10px">Clienti con un codice da aggiornare</h3><div id="k-cli"></div>
+  </section>
+</main>
+<!--@script-->
+<script>
+(async function () {
+'use strict';
+const { $, $$, esc, oggi, itDate, up, cifre, ctrlCf, pivaOk, RE_CF, Clienti, nomeCli, toast, csv, coll, dialogo, opz } = SL;
+await SL.avvia();
+const C_VER = coll('verifiche');
+/* ---------------- dati ---------------- */
+const COM = new Map(), COMN = [];
+for (const r of String(window.COMUNI_CF || '').split('|')) { if (r.length < 7) continue; COM.set(r.slice(0, 4), [r.slice(4, 6), r.slice(6)]); COMN.push([r.slice(0, 4), r.slice(4, 6), r.slice(6)]); }
+const LIV = window.ATECO_LIV || {}, NOTE = window.ATECO_NOTE || {}, SEZ = window.ATECO_SEZ || [];
+const SUB = Object.keys(LIV).filter(k => k.length === 8).sort();
+const A07 = new Map(String(window.ATECO07_TXT || '').split('\n').map(r => { const i = r.indexOf('\t'); return [r.slice(0, i), r.slice(i + 1)]; }));
+const C25 = new Map(), C07 = new Map();
+for (const p of String(window.ATECO_CORR || '').split(';')) { const [n, v] = p.split(':'); if (!n || !v) continue; const L = v.split(','); C25.set(n, L); for (const o of L) { if (!C07.has(o)) C07.set(o, []); C07.get(o).push(n); } }
+const IDX = String(window.ATECO_IDX || '').split('\n').map(r => { const i = r.indexOf('\t'); return [r.slice(0, i), r.slice(i + 1)]; });
+const sezDi = div => (SEZ.find(s => s[2].includes(div)) || [])[0] || '';
+
+/* ---------------- codice fiscale ---------------- */
+const MESI_CF = 'ABCDEHLMPRST', POS_OMO = [6, 7, 9, 10, 12, 13, 14];
+const deomo = cf => cf.split('').map((c, i) => POS_OMO.includes(i) && SL.OMO.includes(c) ? String(SL.OMO.indexOf(c)) : c).join('');
+function analizzaCf(v) {
+  v = up(v).replace(/[\s.\-]/g, '');
+  const r = { codice: v, tipo: '', ok: false, errori: [], info: [] };
+  if (!v) return r;
+  if (/^\d{11}$/.test(v)) {
+    r.tipo = 'Codice numerico (partita IVA o codice fiscale di società ed enti)';
+    r.ok = pivaOk(v); if (!r.ok) { let s = 0; for (let i = 0; i < 10; i++) { let n = +v[i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } s += n; } r.errori.push(`Carattere di controllo errato: atteso ${(10 - s % 10) % 10}, trovato ${v[10]}.`); }
+    const uf = +v.slice(7, 10); r.info.push(['Numero di matricola', v.slice(0, 7)], ['Codice dell’ufficio', v.slice(7, 10) + (uf >= 1 && uf <= 100 ? ' (ufficio provinciale)' : uf === 120 || uf === 121 ? ' (soggetti non residenti)' : uf === 888 || uf === 999 ? ' (attribuzione centralizzata)' : '')], ['Carattere di controllo', v[10]]);
+    if (/^[089]/.test(v)) r.info.push(['Nota', 'Le partite IVA iniziano con 0, 1, 2, 3, 4 o 5 per le persone fisiche e le società; 8 e 9 indicano codici fiscali di enti non commerciali']);
+    return r;
+  }
+  if (v.length !== 16) { r.tipo = 'Codice non riconosciuto'; r.errori.push(`Lunghezza ${v.length}: il codice fiscale delle persone fisiche ha 16 caratteri, la partita IVA 11 cifre.`); return r; }
+  r.tipo = 'Codice fiscale di persona fisica';
+  if (!RE_CF.test(v)) { r.errori.push('Struttura non valida: sei lettere, due cifre, una lettera, due cifre, una lettera, tre cifre, una lettera (cifre sostituibili da lettere in caso di omocodia).'); return r; }
+  const atteso = ctrlCf(v); r.ok = atteso === v[15];
+  if (!r.ok) r.errori.push(`Carattere di controllo errato: atteso ${atteso}, trovato ${v[15]}.`);
+  const d = deomo(v); if (d !== v) r.info.push(['Omocodia', `codice con cifre sostituite da lettere; forma base ${d.slice(0, 15)}${ctrlCf(d.slice(0, 15) + 'X')}`]);
+  const yy = +d.slice(6, 8), m = MESI_CF.indexOf(d[8]) + 1, gg = +d.slice(9, 11), F = gg > 40, g = F ? gg - 40 : gg;
+  const att = +String(new Date().getFullYear()).slice(2), anno = yy > att ? 1900 + yy : 2000 + yy;
+  if (!m) r.errori.push('Mese di nascita non valido.');
+  const dn = `${anno}-${String(m).padStart(2, '0')}-${String(g).padStart(2, '0')}`, ultimo = m ? new Date(anno, m, 0).getDate() : 31;
+  if (g < 1 || g > ultimo) r.errori.push('Giorno di nascita non valido.');
+  const cc = d.slice(11, 15), co = COM.get(cc);
+  if (!co) r.errori.push(`Codice catastale ${cc} non presente nell’elenco dei comuni e degli Stati esteri.`);
+  r.ok = r.ok && !r.errori.length;
+  r.sesso = F ? 'F' : 'M'; r.nascita = dn; r.catastale = cc;
+  r.info.push(['Cognome (codice)', v.slice(0, 3)], ['Nome (codice)', v.slice(3, 6)], ['Sesso', F ? 'Femmina' : 'Maschio'], ['Data di nascita', `${itDate(dn)}${anno >= 2000 && anno - 100 >= 1900 ? ` (oppure ${itDate(String(anno - 100) + dn.slice(4))})` : ''}`], ['Luogo di nascita', co ? `${co[1]}${cc[0] === 'Z' ? ' (Stato estero)' : ` (${co[0]})`} – ${cc}` : cc]);
+  return r;
+}
+function scheda(r) {
+  if (!r.codice) return '';
+  return `<div class="banner ${r.ok ? '' : 'err'}" style="margin-top:12px"><p><b>${r.ok ? 'Codice formalmente corretto' : 'Codice non valido'}</b> · ${esc(r.tipo)}</p></div>
+  ${r.errori.length ? `<ul class="note err">${r.errori.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}<div class="lm" style="max-width:720px;margin-top:8px">${r.info.map(([a, b]) => `<div><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}</div>
+  ${/^\d{11}$/.test(r.codice) ? `<p class="note" style="margin-top:8px">La verifica formale non dice se la partita IVA è attiva: controllala con il servizio <a href="https://telematici.agenziaentrate.gov.it/VerificaPIVA/IVerificaPiva.jsp" target="_blank" rel="noopener">Verifica partita IVA dell’Agenzia delle Entrate</a> o, per le operazioni intracomunitarie, con <a href="https://ec.europa.eu/taxation_customs/vies/" target="_blank" rel="noopener">VIES</a>.</p>` : ''}
+  ${Clienti.perChiave(r.codice) ? `<p class="note ok">È il codice del cliente <b>${esc(nomeCli(Clienti.perChiave(r.codice)))}</b>.</p>` : ''}`;
+}
+$('#v-ok').onclick = () => { $('#v-out').innerHTML = scheda(analizzaCf($('#v-in').value)); };
+$('#v-in').addEventListener('keydown', e => { if (e.key === 'Enter') $('#v-ok').click(); });
+$('#v-in').addEventListener('input', () => { const v = $('#v-in').value.replace(/\s/g, ''); if (v.length === 11 || v.length === 16) $('#v-ok').click(); });
+let LIST = [];
+$('#l-ok').onclick = () => {
+  LIST = $('#l-in').value.split(/[\n;,\t]+/).map(x => x.trim()).filter(Boolean).map(analizzaCf);
+  $('#l-csv').disabled = !LIST.length;
+  $('#l-out').innerHTML = LIST.length ? `<p class="note">${LIST.filter(r => r.ok).length} validi su ${LIST.length}.</p><div class="tw"><table class="t"><thead><tr><th>Codice</th><th>Esito</th><th>Tipo</th><th>Dettaglio</th></tr></thead><tbody>${LIST.map(r => `<tr><td class="mono">${esc(r.codice)}</td><td>${r.ok ? '<span class="pill ok">valido</span>' : '<span class="pill err">non valido</span>'}</td><td class="small">${esc(r.tipo)}</td><td class="small">${esc(r.errori.join(' ') || (r.nascita ? `${r.sesso} · ${itDate(r.nascita)} · ${(COM.get(r.catastale) || [, ''])[1]}` : ''))}</td></tr>`).join('')}</tbody></table></div>` : '';
+};
+$('#l-csv').onclick = () => csv(`verifica-codici_${oggi()}.csv`, ['Codice', 'Esito', 'Tipo', 'Sesso', 'Data di nascita', 'Luogo di nascita', 'Errori'], LIST.map(r => [r.codice, r.ok ? 'valido' : 'non valido', r.tipo, r.sesso || '', itDate(r.nascita), r.catastale ? (COM.get(r.catastale) || [, r.catastale])[1] : '', r.errori.join(' ')]));
+
+/* ---------------- calcolo ---------------- */
+const VOC = /[AEIOU]/;
+const lettere = s => up(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z]/g, '');
+function codNome(s, nome) { const t = lettere(s), C = [...t].filter(c => !VOC.test(c)), V = [...t].filter(c => VOC.test(c)); if (nome && C.length >= 4) return C[0] + C[2] + C[3]; return (C.join('') + V.join('') + 'XXX').slice(0, 3); }
+function calcolaCf() {
+  const cog = $('#c-cog').value, nom = $('#c-nom').value, ses = $('#c-ses').value, dat = $('#c-dat').value, com = $('#c-com').value;
+  const m = /\[(\w{4})\]\s*$/.exec(com) || /^(\w\d{3})$/.exec(up(com).trim()); const cc = m ? up(m[1]) : (COMN.find(x => x[2] === up(com).trim()) || [])[0];
+  if (!cog || !nom || !dat || !cc) { $('#c-out').innerHTML = '<p class="note">Compila cognome, nome, data e luogo di nascita.</p>'; return; }
+  const [y, mm, d] = dat.split('-'), base = codNome(cog, false) + codNome(nom, true) + y.slice(2) + MESI_CF[+mm - 1] + String(+d + (ses === 'F' ? 40 : 0)).padStart(2, '0') + cc;
+  const cf = base + ctrlCf(base + 'X');
+  $('#c-out').innerHTML = `<div class="banner"><p style="font:700 22px/1.2 var(--f-mono);letter-spacing:.08em">${cf}</p><button class="btn sm" id="c-copia">Copia</button></div><p class="note">Nato/a a ${esc((COM.get(cc) || [, cc])[1])} il ${itDate(dat)}.</p>`;
+  $('#c-copia').onclick = () => { try { navigator.clipboard.writeText(cf); toast('Codice copiato.'); } catch (e) {} };
+}
+$('#c-com').addEventListener('input', () => { const q = up($('#c-com').value).trim(); if (q.length < 2 || /\[/.test(q)) return; $('#dl-com').innerHTML = COMN.filter(x => x[2].startsWith(q)).slice(0, 40).map(x => `<option value="${esc(x[2])} (${x[0][0] === 'Z' ? 'EE' : x[1]}) [${x[0]}]">`).join(''); });
+['#c-cog', '#c-nom', '#c-ses', '#c-dat', '#c-com'].forEach(s => $(s).addEventListener('change', calcolaCf));
+
+/* ---------------- controllo dell'anagrafica ---------------- */
+let ESITI = [];
+function controllaAnag() {
+  const out = [];
+  const add = (c, campo, codice, msg, liv = 'err', fix = null) => out.push({ c, campo, codice, msg, liv, fix });
+  for (const c of Clienti.tutti()) {
+    const cf = up(c.cf).replace(/\s/g, ''), pi = cifre(c.piva);
+    if (!cf) add(c, 'Codice fiscale', '', 'Codice fiscale mancante.');
+    else { const r = analizzaCf(cf); if (!r.ok) add(c, 'Codice fiscale', cf, r.errori.join(' '));
+      else if (c.tipo === 'PF' && cf.length === 16) {
+        if (c.sesso && r.sesso !== c.sesso) add(c, 'Codice fiscale', cf, `Il sesso nel codice (${r.sesso}) non coincide con la scheda (${c.sesso}).`, 'warn');
+        if (c.nascitaData && r.nascita && r.nascita.slice(2) !== c.nascitaData.slice(2)) add(c, 'Codice fiscale', cf, `La data di nascita nel codice (${itDate(r.nascita)}) non coincide con la scheda (${itDate(c.nascitaData)}).`, 'warn');
+      }
+      if (c.tipo !== 'PF' && cf.length === 16) add(c, 'Codice fiscale', cf, 'Società o ente con codice fiscale di 16 caratteri: controlla il tipo di soggetto.', 'warn');
+      if (c.tipo !== 'PF' && pi && cf.length === 11 && cf !== pi) add(c, 'Partita IVA', pi, 'Codice fiscale numerico diverso dalla partita IVA: verifica (possibile per enti con codice fiscale preesistente).', 'warn'); }
+    if (pi && !pivaOk(pi)) add(c, 'Partita IVA', pi, analizzaCf(pi).errori.join(' ') || 'Partita IVA non valida.');
+    if (c.tipo !== 'PF' && c.rappCf && !analizzaCf(c.rappCf).ok) add(c, 'Rappresentante legale', c.rappCf, 'Codice fiscale del rappresentante non valido.');
+    if (c.intCf && !analizzaCf(c.intCf).ok) add(c, 'Intermediario', c.intCf, 'Codice fiscale dell’intermediario non valido.');
+    for (const s of c.soci || []) if (s.cf && !analizzaCf(s.cf).ok) add(c, 'Socio ' + (s.nome || ''), s.cf, 'Codice fiscale del socio non valido.');
+    if (c.ateco) { const a = String(c.ateco).trim(), n = /^\d{6}$/.test(a) ? `${a.slice(0, 2)}.${a.slice(2, 4)}.${a.slice(4)}` : a;
+      if (!LIV[n] || n.length !== 8) { const conv = C07.get(n); add(c, 'Codice ATECO', a, conv ? `Codice ATECO 2007: in ATECO 2025 corrisponde a ${conv.join(' o ')}.` : 'Codice non presente nell’ATECO 2025.', 'warn', conv && conv.length === 1 ? conv[0] : null); } }
+    else if (c.tipo !== 'PF' || c.piva) add(c, 'Codice ATECO', '', 'Codice ATECO non indicato.', 'warn');
+  }
+  ESITI = out; disegnaAnag();
+  C_VER.salva({ id: 'ultimo', data: oggi(), clienti: Clienti.tutti().length, errori: out.filter(x => x.liv === 'err').length, avvisi: out.filter(x => x.liv === 'warn').length }).catch(() => {});
+}
+function disegnaAnag() {
+  const E = ESITI.filter(x => x.liv === 'err'), W = ESITI.filter(x => x.liv === 'warn'), N = Clienti.tutti().length, ok = N - new Set(ESITI.map(x => x.c.id)).size;
+  $('#a-kpi').innerHTML = `<div class="kpi ok"><span class="l">Clienti senza rilievi</span><span class="v">${ok}</span><span class="s">su ${N}</span></div><div class="kpi ${E.length ? 'err' : 'ok'}"><span class="l">Errori</span><span class="v">${E.length}</span><span class="s">codici non validi o mancanti</span></div><div class="kpi ${W.length ? 'warn' : ''}"><span class="l">Avvisi</span><span class="v">${W.length}</span><span class="s">incoerenze e codici da aggiornare</span></div>`;
+  $('#c-anag').textContent = E.length || ''; $('#c-anag').className = 'c' + (E.length ? ' hot' : '');
+  $('#a-out').innerHTML = ESITI.length ? `<div class="tw"><table class="t"><thead><tr><th>Cliente</th><th>Campo</th><th>Codice</th><th>Rilievo</th><th></th></tr></thead><tbody>${ESITI.map((x, i) => `<tr><td><b>${esc(nomeCli(x.c))}</b></td><td>${esc(x.campo)}</td><td class="mono">${esc(x.codice)}</td><td><span class="pill ${x.liv}">${x.liv === 'err' ? 'errore' : 'avviso'}</span> ${esc(x.msg)}</td><td class="act">${x.fix ? `<button class="btn sm" data-fix="${i}">Usa ${esc(x.fix)}</button> ` : ''}<button class="btn sm" data-apri="${esc(x.c.id)}">Scheda</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${N ? 'Nessun rilievo: l’anagrafica è formalmente corretta.' : 'L’anagrafica è vuota.'}</div>`;
+}
+$('#a-ok').onclick = controllaAnag;
+$('#a-out').addEventListener('click', async e => {
+  const a = e.target.closest('[data-apri]'); if (a) { SL.apriCliente(a.dataset.apri); return; }
+  const f = e.target.closest('[data-fix]'); if (f) { const x = ESITI[+f.dataset.fix]; try { await SL.portale().aggiornaCliente(x.c.id, { ateco: x.fix }); toast(`ATECO di ${nomeCli(x.c)} aggiornato a ${x.fix}.`); setTimeout(controllaAnag, 600); } catch (er) { toast('Aggiornamento non riuscito: ' + (er.message || er)); } }
+});
+$('#a-csv').onclick = () => csv(`controllo-anagrafica_${oggi()}.csv`, ['Cliente', 'Codice fiscale cliente', 'Campo', 'Codice', 'Livello', 'Rilievo'], ESITI.map(x => [nomeCli(x.c), x.c.cf || '', x.campo, x.codice, x.liv === 'err' ? 'Errore' : 'Avviso', x.msg]));
+
+/* ---------------- catalogo ATECO ---------------- */
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const livNome = k => k.length === 1 ? 'Sezione' : k.length === 2 ? 'Divisione' : k.length === 4 ? 'Gruppo' : k.length === 5 ? 'Classe' : k.length === 7 ? 'Categoria' : 'Sottocategoria';
+function percorso(k) { const out = []; if (k.length >= 2) { out.push(sezDi(k.slice(0, 2))); out.push(k.slice(0, 2)); } else out.push(k); if (k.length >= 4) out.push(k.slice(0, 4)); if (k.length >= 5) out.push(k.slice(0, 5)); if (k.length >= 7) out.push(k.slice(0, 7)); if (k.length === 8) out.push(k); return out; }
+const titolo = k => k.length === 1 ? (SEZ.find(s => s[0] === k) || [, ''])[1] : LIV[k] || '';
+function dettaglio(k) {
+  const P = percorso(k), figli = k.length === 1 ? (SEZ.find(s => s[0] === k) || [, , []])[2] : Object.keys(LIV).filter(x => x.length > k.length && x.startsWith(k) && x.length === ({ 2: 4, 4: 5, 5: 7, 7: 8 }[k.length])).sort();
+  const subs = k.length === 8 ? [] : SUB.filter(x => k.length === 1 ? (SEZ.find(s => s[0] === k) || [, , []])[2].includes(x.slice(0, 2)) : x.startsWith(k));
+  const nota = NOTE[k.slice(0, 5)] && k.length >= 5 ? NOTE[k.slice(0, 5)] : '';
+  const v07 = k.length === 8 ? C25.get(k) || [] : [];
+  $('#t-det').innerHTML = `<p class="eyebrow">${livNome(k)}</p><h2 class="mono" style="font-size:20px">${esc(k)}</h2><p style="margin:2px 0 8px;font-weight:600">${esc(titolo(k))}</p>
+  <div class="small muted">${P.slice(0, -1).map(x => `<a href="#" data-k="${esc(x)}">${esc(x)}</a> ${esc(titolo(x))}`).join(' › ')}</div>
+  ${nota ? `<h3 style="margin-top:12px">Nota esplicativa della classe ${esc(k.slice(0, 5))}</h3><p class="small" style="white-space:pre-line">${esc(nota)}</p>` : ''}
+  ${figli.length ? `<h3 style="margin-top:12px">${figli.length} ${livNome(figli[0]).toLowerCase()}${figli.length > 1 ? (figli[0].length === 8 ? '' : '') : ''}</h3><div class="lm">${figli.map(x => `<div><span><a href="#" data-k="${esc(x)}" class="mono">${esc(x)}</a> ${esc(titolo(x))}</span><span></span></div>`).join('')}</div>` : ''}
+  ${k.length < 8 && subs.length && figli[0] && figli[0].length !== 8 ? `<p class="note">${subs.length} sottocategorie in totale.</p>` : ''}
+  ${k.length === 8 ? `<h3 style="margin-top:12px">Corrispondenza con l’ATECO 2007</h3>${v07.length ? `<div class="lm">${v07.map(x => `<div><span class="mono">${esc(x)}</span><span style="font-weight:400">${esc(A07.get(x) || '')}</span></div>`).join('')}</div>` : '<p class="note">Nessuna corrispondenza.</p>'}
+    <h3 style="margin-top:12px">Clienti con questo codice</h3><p class="small">${Clienti.tutti().filter(c => c.ateco === k).map(c => esc(nomeCli(c))).join(', ') || 'Nessuno.'}</p>
+    <div class="row" style="margin-top:8px"><button class="btn pri" id="t-assegna" data-cod="${esc(k)}">Assegna a un cliente</button><button class="btn" id="t-copia" data-cod="${esc(k)}">Copia il codice</button></div>` : ''}`;
+}
+function albero() {
+  $('#t-tree').innerHTML = SEZ.map(([s, t, D]) => `<details><summary><b>${s}</b> ${esc(t)}</summary>${D.map(d => `<details><summary><a href="#" data-k="${d}" class="mono">${d}</a> ${esc(LIV[d] || '')}</summary>${Object.keys(LIV).filter(g => g.length === 4 && g.startsWith(d)).sort().map(g => `<div style="margin-left:14px;padding:2px 0"><a href="#" data-k="${g}" class="mono">${g}</a> ${esc(LIV[g])}</div>`).join('')}</details>`).join('')}</details>`).join('');
+}
+function cerca() {
+  const q = $('#t-q').value.trim(); if (q.length < 2) { $('#t-res').innerHTML = ''; $('#t-n').textContent = `${SUB.length} sottocategorie, ${Object.keys(LIV).filter(k => k.length === 5).length} classi, ${Object.keys(LIV).filter(k => k.length === 2).length} divisioni, ${SEZ.length} sezioni`; return; }
+  const n = norm(q), cod = q.replace(/[^\d]/g, ''), R = new Map();
+  if (/^[\d.\s]+$/.test(q)) for (const k of Object.keys(LIV)) { if (k.replace(/\./g, '').startsWith(cod)) R.set(k, 3); }
+  const parole = n.split(/\s+/).filter(w => w.length > 1);
+  if (parole.length) {
+    for (const [k, t] of Object.entries(LIV)) { const x = norm(t); if (parole.every(w => x.includes(w))) R.set(k, Math.max(R.get(k) || 0, k.length === 8 ? 2 : 1)); }
+    for (const [k, t] of IDX) { const x = norm(t); if (parole.every(w => x.includes(w)) && !R.has(k)) R.set(k, 1.5); }
+  }
+  const L = [...R].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length || a[0].localeCompare(b[0])).slice(0, 80);
+  const re = parole.length ? new RegExp('(' + parole.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi') : null;
+  const hl = t => { const e = esc(t); return re ? e.replace(re, '<span class="hl">$1</span>') : e; };
+  $('#t-n').textContent = `${R.size} risultati${R.size > 80 ? ' (primi 80)' : ''}`;
+  $('#t-res').innerHTML = L.length ? `<div class="tw" style="margin-top:10px;max-height:40vh;overflow:auto"><table class="t"><tbody>${L.map(([k]) => { const vo = IDX.filter(x => x[0] === k && re && parole.every(w => norm(x[1]).includes(w))).slice(0, 2); return `<tr class="click" data-k="${esc(k)}"><td class="mono nowrap"><b>${esc(k)}</b><div class="small muted">${livNome(k)}</div></td><td>${hl(titolo(k))}${vo.length ? `<div class="small muted">voce: ${vo.map(x => hl(x[1])).join(' · ')}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="note">Nessun risultato.</p>';
+}
+$('#t-q').addEventListener('input', cerca);
+document.addEventListener('click', async e => {
+  const a = e.target.closest('[data-k]'); if (a && a.closest('#t-tree,#t-det,#t-res')) { e.preventDefault(); dettaglio(a.dataset.k); return; }
+  if (e.target.closest('#t-copia')) { try { await navigator.clipboard.writeText(e.target.dataset.cod); toast('Codice copiato.'); } catch (x) {} }
+  if (e.target.closest('#t-assegna')) assegna(e.target.dataset.cod);
+});
+function assegna(cod) {
+  const d = dialogo({ titolo: `Assegna ${cod}`, size: 'sm', html: `<p class="small" style="margin:0">${esc(LIV[cod])}</p><label class="fld">Cliente<select id="as-c">${Clienti.tutti().map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}${c.ateco ? ' (ora ' + esc(c.ateco) + ')' : ''}</option>`).join('')}</select></label><label class="fld chk"><input type="checkbox" id="as-d" checked> Aggiorna anche la descrizione dell’attività</label>`, pulsanti: [{ id: 'ok', t: 'Assegna', cls: 'pri' }] });
+  d.on('ok', async () => { const id = d.$('#as-c').value, patch = { ateco: cod }; if (d.$('#as-d').checked) patch.attivita = LIV[cod]; try { await SL.portale().aggiornaCliente(id, patch); d.chiudi(); toast('Codice ATECO assegnato.'); } catch (er) { d.msg('Non riuscito: ' + (er.message || er), 'err'); } });
+}
+
+/* ---------------- conversione ---------------- */
+function converti() {
+  const v = $('#k-in').value.trim(), n = /^\d{6}$/.test(v) ? `${v.slice(0, 2)}.${v.slice(2, 4)}.${v.slice(4)}` : v, L = C07.get(n) || [];
+  $('#k-out').innerHTML = !v ? '' : !A07.has(n) && !L.length ? '<p class="note err">Codice non presente nell’ATECO 2007.</p>' : `<p><b class="mono">${esc(n)}</b> ${esc(A07.get(n) || '')}</p>${L.length ? `<p class="note">${L.length === 1 ? 'Corrisponde a' : 'Può corrispondere a (scegli in base all’attività effettiva)'}:</p><div class="lm">${L.map(x => `<div><span><a href="#" data-kk="${esc(x)}" class="mono">${esc(x)}</a> ${esc(LIV[x] || '')}</span><span></span></div>`).join('')}</div>` : '<p class="note">Nessuna corrispondenza diretta.</p>'}`;
+}
+$('#k-ok').onclick = converti; $('#k-in').addEventListener('keydown', e => { if (e.key === 'Enter') converti(); });
+$('#k-out').addEventListener('click', e => { const a = e.target.closest('[data-kk]'); if (a) { e.preventDefault(); T.mostra('ateco'); dettaglio(a.dataset.kk); } });
+function clientiDaAggiornare() {
+  const L = Clienti.tutti().map(c => { const a = String(c.ateco || '').trim(); return { c, a, conv: a && !LIV[a] ? C07.get(a) || [] : null }; }).filter(x => x.conv);
+  $('#k-cli').innerHTML = L.length ? `<div class="tw"><table class="t"><tbody>${L.map(x => `<tr><td><b>${esc(nomeCli(x.c))}</b></td><td class="mono">${esc(x.a)}</td><td>${x.conv.length ? x.conv.map(k => `<button class="btn sm" data-upd="${esc(x.c.id)}|${esc(k)}">${esc(k)}</button>`).join(' ') : '<span class="note">nessuna corrispondenza</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="note">Tutti i clienti con un codice ATECO hanno un codice 2025.</p>';
+}
+$('#k-cli').addEventListener('click', async e => { const b = e.target.closest('[data-upd]'); if (!b) return; const [id, k] = b.dataset.upd.split('|'); try { await SL.portale().aggiornaCliente(id, { ateco: k }); toast(`ATECO aggiornato a ${k}.`); setTimeout(clientiDaAggiornare, 600); } catch (er) { toast('Non riuscito.'); } });
+
+const T = SL.tabs($('#tabs'), t => { if (t === 'ateco') { if (!$('#t-tree').innerHTML) albero(); cerca(); } else if (t === 'anag') { if (!ESITI.length) controllaAnag(); } else if (t === 'conv') clientiDaAggiornare(); });
+Clienti.onChange(() => { if (T.attiva() === 'anag') controllaAnag(); if (T.attiva() === 'conv') clientiDaAggiornare(); });
+})();
+</script>
