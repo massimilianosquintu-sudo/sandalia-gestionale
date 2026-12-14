@@ -570,6 +570,11 @@ const COD_LOCALI=[
  ['3944','TARI – tassa rifiuti'],['3945','TARI – interessi'],['3946','TARI – sanzioni'],['TEFA','Tributo provinciale ambiente (TEFA)'],
  ['3850','Diritto annuale CCIAA'],['3851','Diritto annuale CCIAA – interessi'],['3852','Diritto annuale CCIAA – sanzioni'],
 ];
+/* codici IMU: solo per questi si compilano Ravv., Immobili variati, Acconto, Saldo e Numero immobili.
+   Per gli altri tributi della sezione (addizionale comunale, TARI, diritto camerale…) le istruzioni AdE dicono «NON IMPOSTARE» / «NON COMPILARE». */
+const COD_IMU=new Set(['3912','3913','3914','3916','3918','3919','3923','3924','3925','3930','3939']);
+const isImu=c=>COD_IMU.has(String(c||'').trim());
+const imuRiga=r=>isImu(r.cod)?r:{...r,ravv:false,var:false,acc:false,sal:false,nimm:''};
 const MAPS={};
 [['ERARIO',COD_ERARIO],['INPS',CAUSALI_INPS],['REG',REGIONI],['TREG',COD_REGIONI],['LOC',COD_LOCALI]].forEach(([k,a])=>{MAPS[k]=Object.fromEntries(a)});
 const ALLCOD={...MAPS.ERARIO,...MAPS.TREG,...MAPS.LOC};
@@ -672,11 +677,12 @@ function renderHead(sec){
 }
 function cellHTML(sec,r,c){
   const base=`data-sec="${sec}" data-id="${r.id}" data-f="${c.f}"`;
-  if(c.flags) return `<div class="flags">${[['ravv','Ravv.'],['var','Var.'],['acc','Acc.'],['sal','Saldo']].map(([k,l])=>`<label><input type="checkbox" data-sec="${sec}" data-id="${r.id}" data-f="${k}" ${r[k]?'checked':''}>${l}</label>`).join('')}</div>`;
+  if(c.flags){const no=sec==='imu'&&String(r.cod||'').trim()&&!isImu(r.cod);return `<div class="flags" ${no?'title="Solo per l’IMU: per questo tributo non si compilano"':''}>${[['ravv','Ravv.'],['var','Var.'],['acc','Acc.'],['sal','Saldo']].map(([k,l])=>`<label><input type="checkbox" data-sec="${sec}" data-id="${r.id}" data-f="${k}" ${r[k]&&!no?'checked':''} ${no?'disabled':''}>${l}</label>`).join('')}</div>`;}
   if(c.amt) return `<div class="amt-wrap"><span class="euro" style="color:${c.amt}">€</span><input ${base} data-amt value="${esc(r[c.f])}" placeholder="0,00"></div>`;
   if(c.combo){const d=MAPS[c.map][String(r[c.f]).toUpperCase()];
     return `<div class="combo-wrap"><input ${base} list="dl-${c.combo}" class="${c.up?'up':''}" maxlength="${c.max||''}" value="${esc(r[c.f])}" placeholder="${c.ph||''}" data-map="${c.map}"><span class="combo-desc">${d?'✓ '+esc(d):''}</span></div>`;}
-  return `<input ${base} class="${c.up?'up':''}" maxlength="${c.max||''}" value="${esc(r[c.f])}" placeholder="${c.ph||''}">`;
+  const off=c.f==='nimm'&&sec==='imu'&&String(r.cod||'').trim()&&!isImu(r.cod);
+  return `<input ${base} class="${c.up?'up':''}" maxlength="${c.max||''}" value="${off?'':esc(r[c.f])}" placeholder="${c.ph||''}"${off?' disabled title="Solo per l’IMU"':''}>`;
 }
 function renderRows(sec){
   const d=SECS[sec];
@@ -717,7 +723,10 @@ function onField(e){
   else if(t.dataset.g!==undefined){state[t.dataset.g]=val}
   else if(t.dataset.m!==undefined){state.meta[t.dataset.m]=val}
   else if(t.dataset.sec){const r=state[t.dataset.sec].find(x=>x.id===t.dataset.id);if(!r)return;r[t.dataset.f]=val;
-    if(t.dataset.map){const d=MAPS[t.dataset.map][String(val).toUpperCase()];t.parentElement.querySelector('.combo-desc').textContent=d?'✓ '+d:''}}
+    if(t.dataset.map){const d=MAPS[t.dataset.map][String(val).toUpperCase()];t.parentElement.querySelector('.combo-desc').textContent=d?'✓ '+d:''}
+    if(t.dataset.sec==='imu'&&t.dataset.f==='cod'){const no=String(val||'').trim()&&!isImu(val);const riga=t.closest('.row-grid')||t.parentElement.parentElement;
+      if(no){r.ravv=r.var=r.acc=r.sal=false;r.nimm=''}
+      if(riga){riga.querySelectorAll('[data-f="ravv"],[data-f="var"],[data-f="acc"],[data-f="sal"]').forEach(x=>{x.disabled=!!no;if(no)x.checked=false});const n=riga.querySelector('[data-f="nimm"]');if(n){n.disabled=!!no;if(no)n.value=''}}}}
   else return;
   dirty=true;recalc();
 }
@@ -780,11 +789,11 @@ function rvTribChange(){
   $('#rv-ente-lbl').textContent=cfg.sez==='regioni'?'Codice regione':'Codice catastale comune';
   if(cfg.sez==='regioni')$('#rv-ente').setAttribute('list','dl-reg');else $('#rv-ente').removeAttribute('list');
   $('#rv-ente').maxLength=cfg.sez==='regioni'?2:4;
-  $('#rv-accsal-wrap').style.display=cfg.sez==='imu'?'':'none';
+  $('#rv-accsal-wrap').style.display=k==='imu'?'':'none';
   $('#rv-nimm-wrap').style.display=k==='imu'?'':'none';
   $('#rv-mese-wrap').style.display=cfg.mese?'':'none';
   $('#rv-rat-wrap').style.display=cfg.mese?'none':'';
-  $('#rv-accsal-wrap').style.display=(cfg.sez==='imu'&&!cfg.mese&&!cfg.regime)?'':'none';
+  $('#rv-accsal-wrap').style.display=k==='imu'?'':'none';
   if(cfg.regime==='cciaa'){$('#rv-ente-lbl').textContent='Sigla provincia CCIAA';$('#rv-ente').maxLength=2;$('#rv-rat-wrap').style.display='none';if(!$('#rv-ente').value)$('#rv-ente').value='SS'}
   $('#rv-regime-wrap').style.display=$('#rv-fascia-wrap').style.display=cfg.regime==='cciaa'?'none':'';
 }
@@ -843,7 +852,7 @@ function rvRows(res){
   // tributo: interessi separati se il tributo ha un codice interessi, altrimenti cumulati al tributo (ritenute e trattenute dei sostituti, Ris. 109/E/2007 e 18/E/2023)
   // 3847/3848: mese nel formato 00MM (Ris. 368/E/2007); sanzioni 8947-8953: mese MM (Ris. 18/E/2023)
   const tRat=cfg.mese?((k==='addcomsd'||k==='addcomsr')&&mm?'00'+mm:mm):rat, sRat=cfg.mese?mm:'', impT=cfg.int?res.imp:r2(res.imp+res.interessi);
-  const base=cfg.sez==='erario'?{}:cfg.sez==='regioni'?{reg:ente}:cfg.regime==='cciaa'?{ente}:(cfg.mese?{ente,ravv:true}:{ente,ravv:true,acc,sal:!acc});
+  const base=cfg.sez==='erario'?{}:cfg.sez==='regioni'?{reg:ente}:{ente};   /* altri tributi locali: solo il codice ente, nessun dato degli immobili */
   if(k==='imu'){out.push({sez:'imu',row:{ente,ravv:true,acc,sal:!acc,nimm:$('#rv-nimm').value.trim(),cod,rat,anno,deb:fmt(res.totale)}});return out}
   out.push({sez:cfg.sez,row:{...base,cod,rat:tRat,anno,deb:fmt(impT)}});
   if(cfg.int&&res.interessi>0) out.push({sez:cfg.sez,row:{...base,cod:cfg.int,rat:'',anno,deb:fmt(res.interessi)}});
@@ -964,7 +973,7 @@ function sheetHTML(m,i,n){
   m.regioni.forEach((r,k)=>{const y=G.rgY[k];h+=CELLS(r.reg,G.reg,y,8)+T(168.03,y,r.cod)+T(247.65,y,r.rat,{al:'c'})+T(294.97,y,r.anno,{al:'c'})+amounts(r,y)});
   const tR=totals(m.regioni,G.rgT);h+=tR.html;
   // IMU E ALTRI TRIBUTI LOCALI
-  m.imu.forEach((r,k)=>{const y=G.imY[k];h+=CELLS(r.ente,G.ente,y,8)+(r.ravv?T(92.75,y,'X',{al:'c',w:9}):'')+(r.var?T(105.55,y,'X',{al:'c',w:9}):'')+(r.acc?T(119.5,y,'X',{al:'c',w:9}):'')+(r.sal?T(133.1,y,'X',{al:'c',w:9}):'')
+  m.imu.forEach((r0,k)=>{const r=imuRiga(r0),y=G.imY[k];h+=CELLS(r.ente,G.ente,y,8)+(r.ravv?T(92.75,y,'X',{al:'c',w:9}):'')+(r.var?T(105.55,y,'X',{al:'c',w:9}):'')+(r.acc?T(119.5,y,'X',{al:'c',w:9}):'')+(r.sal?T(133.1,y,'X',{al:'c',w:9}):'')
     +T(149.65,y,r.nimm,{al:'c',w:14})+T(168.03,y,r.cod)+T(247.65,y,r.rat,{al:'c'})+T(294.97,y,r.anno,{al:'c'})+amounts(r,y)});
   const det=i===0?parseAmt(state.imuDetrazione):0;if(det)h+=T(158.8,G.imT,fmt(det),{al:'r',w:70});
   const tM=totals(m.imu,G.imT);h+=tM.html;
@@ -1066,7 +1075,7 @@ function recV(st,m,idx,prog,dataV){
   t=sez(m.regioni);v.nu(989,15,t.d);v.nu(1004,15,t.c);v.an(1019,1,segno(t.used,t.d,t.c));v.nu(1020,15,Math.abs(t.sal));fin+=t.sal;
   if(idx===0)v.an(1035,18,st.imuIdOp);
   const det=idx===0?Math.round(parseAmt(st.imuDetrazione)*100):0;
-  for(let i=0;i<4;i++){const b=1053+68*i,r=m.imu[i];
+  for(let i=0;i<4;i++){const b=1053+68*i,r=m.imu[i]?imuRiga(m.imu[i]):m.imu[i];
     if(r){v.an(b,4,r.ente);v.an(b+26,4,r.cod);v.an(b+30,4,rat4(r.rat))}
     v.nu(b+4,1,r&&r.ravv?1:0);v.nu(b+5,1,r&&r.var?1:0);v.nu(b+6,1,r&&r.acc?1:0);v.nu(b+7,1,r&&r.sal?1:0);
     v.nu(b+8,3,r?r.nimm||0:0);v.nu(b+11,15,r&&i===0?det:0);
@@ -1405,7 +1414,7 @@ function impBase(){
   return st;
 }
 function impPush(st,sez,row){st[sez].push({...EMPTY[sez](),...row})}
-const impRif=r=>r.sez==='regioni'?{reg:r.reg||''}:r.sez==='imu'?{ente:r.ente||'',acc:!!r.acc,sal:!!r.sal}:{};
+const impRif=r=>r.sez==='regioni'?{reg:r.reg||''}:r.sez==='imu'?(isImu(r.cod)?{ente:r.ente||'',acc:!!r.acc,sal:!!r.sal}:{ente:r.ente||''}):{};
 function impChiudi(st){['erario','inps','regioni','imu'].forEach(k=>{if(!st[k].length)st[k].push(EMPTY[k]())});return st}
 /* deleghe del piano: una per rata (crediti compensati dalla prima in avanti) */
 function impBuildPiano(C,pv){
@@ -1547,7 +1556,7 @@ function impBuild(){
   }
   st.meta.scadenza=IMP.group==='all'?(IMP.vers):IMP.vers;
   const push=(sez,row)=>st[sez].push({...EMPTY[sez](),...row});
-  const base=r=>r.sez==='regioni'?{reg:r.reg||''}:r.sez==='imu'?{ente:r.ente||'',acc:!!r.acc,sal:!!r.sal}:{};
+  const base=r=>r.sez==='regioni'?{reg:r.reg||''}:r.sez==='imu'?(isImu(r.cod)?{ente:r.ente||'',acc:!!r.acc,sal:!!r.sal}:{ente:r.ente||''}):{};
   C.items.filter(x=>x.on).forEach(x=>{const r=x.r;
     if(r.sez==='inps'){push('inps',{sede:r.sede||'',caus:r.caus||r.cod,matr:r.matr||'',da:r.da||'',a:r.a||'',deb:fmt(x.imp)});return}
     if(x.rv&&IMP.ovr[x.i]===undefined){x.rv.rows.forEach(o=>push(o.sez,{...o.row}));return}

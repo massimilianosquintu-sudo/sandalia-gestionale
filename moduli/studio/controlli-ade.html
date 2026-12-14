@@ -549,7 +549,7 @@ const rigaImp = (x = {}) => `<tr><td><input data-r="cod" value="${esc(x.cod || '
   <td><input data-r="imposta" value="${x.imposta ? fmt(x.imposta) : ''}" class="num"></td><td><input data-r="interessi" value="${x.interessi ? fmt(x.interessi) : ''}" class="num"></td><td><input data-r="sanzione" value="${x.sanzione ? fmt(x.sanzione) : ''}" class="num"></td><td class="act"><button type="button" class="btn sm ghost" data-rdel>×</button></td></tr>`;
 function schedaAtto(a) {
   const nuovo = !a;
-  a = a || { codIntRate: '9002', tipo: '36bis', modello: 'Redditi SC', annoImposta: String(+oggi().slice(0, 4) - 2), dataRicevimento: oggi(), canale: 'contribuente', stato: 'esame', nRate: 1, righe: [{}], clienteId: Clienti.attivo() || '', sanzRidotta: true, sanzOverride: '' };
+  a = a || { codIntRate: '', tipo: '36bis', modello: 'Redditi SC', annoImposta: String(+oggi().slice(0, 4) - 2), dataRicevimento: oggi(), canale: 'contribuente', stato: 'esame', nRate: 1, righe: [{}], clienteId: Clienti.attivo() || '', sanzRidotta: true, sanzOverride: '' };
   const d = dialogo({ titolo: nuovo ? 'Nuovo avviso o atto' : TIPI[a.tipo]?.[0] || 'Atto', size: 'lg', html: `<div class="fg">
     <label class="fld w2">Cliente<select data-k="clienteId"><option value="">—</option>${Clienti.tutti().map(c => `<option value="${esc(c.id)}">${esc(nomeCli(c))}</option>`).join('')}</select></label>
     <label class="fld w2">Tipo<select data-k="tipo">${opz(Object.entries(TIPI).map(([k, v]) => [k, v[0]]), a.tipo)}</select></label>
@@ -567,7 +567,7 @@ function schedaAtto(a) {
       <div class="fg" style="margin-top:10px"><label class="fld chk"><input type="checkbox" data-k="sanzRidotta"> Applica la sanzione ridotta (pagamento nei termini)</label>
       <label class="fld">Sanzione ridotta indicata nella comunicazione<input data-k="sanzOverride" data-num class="mono" placeholder="calcolata"></label></div>
       <div class="lm" id="d-tot"></div></fieldset>
-    <fieldset><legend>Rateazione</legend><div class="fg"><label class="fld">Numero di rate trimestrali<input data-k="nRate" type="number" min="1" max="20"></label><label class="fld">Codice tributo degli interessi di rateazione<input data-k="codIntRate" class="mono" placeholder="9002"></label></div><div id="d-piano"></div></fieldset>
+    <fieldset><legend>Rateazione</legend><div class="fg"><label class="fld">Numero di rate trimestrali<input data-k="nRate" type="number" min="1" max="20"></label><label class="fld">Codice tributo degli interessi di rateazione<input data-k="codIntRate" class="mono" placeholder="automatico: 9002 o 9007"></label></div><div id="d-piano"></div></fieldset>
     <label class="fld">Note<textarea data-k="note"></textarea></label>`,
     pulsanti: [...(nuovo ? [] : [{ id: 'del', t: 'Elimina', cls: 'danger' }]), { id: 'f24', t: 'Prepara F24' }, { id: 'ok', t: 'Salva', cls: 'pri' }] });
   scrivi(d.el, a);
@@ -589,11 +589,17 @@ function schedaAtto(a) {
 function f24(a) {
   const c = Clienti.byId(a.clienteId), P = piano(a), r = P.find(x => !x.pagata) || P[0], t = tot(a);
   if (!c || !r) { toast('Completa cliente, data di ricevimento e importi.'); return; }
-  const k = t.dov ? r.cap / t.dov : 1, righe = [];
+  const k = t.dov ? r.cap / t.dov : 1, righe = [], formale = a.tipo === '36ter';
   const T = TIPI[a.tipo] || TIPI.altro, rid = T[2] && a.sanzRidotta !== false ? T[1] : 1, quota = v => r2(v * k);
-  for (const x of a.righe || []) { const imp = quota(num(x.imposta) + num(x.interessi) + (a.sanzOverride !== '' && a.sanzOverride != null ? 0 : num(x.sanzione) * rid)); if (imp > 0) righe.push({ sez: 'erario', cod: x.cod || '', desc: x.descr || 'Avviso bonario', imp, anno: x.anno || a.annoImposta || '', rat: P.length > 1 ? `${String(r.n).padStart(2, '0')}${String(P.length).padStart(2, '0')}` : '', scad: 'saldo' }); }
-  if (a.sanzOverride !== '' && a.sanzOverride != null && num(a.sanzOverride)) righe.push({ sez: 'erario', cod: '', desc: 'Sanzione ridotta (codice dalla comunicazione)', imp: quota(num(a.sanzOverride)), anno: a.annoImposta || '', rat: '', scad: 'saldo' });
-  if (r.int) righe.push({ sez: 'erario', cod: a.codIntRate || '', desc: 'Interessi di rateazione', imp: r.int, anno: a.annoImposta || '', rat: '', scad: 'saldo' });
+  if (P.length > 1 && T[2]) {
+    /* pagamento rateale: la rata si versa con il codice 9001 (9006 per il controllo formale), gli interessi di rateazione con il 9002 (9007) */
+    const rat = `${String(r.n).padStart(2, '0')}${String(P.length).padStart(2, '0')}`;
+    righe.push({ sez: 'erario', cod: formale ? '9006' : '9001', desc: `Avviso bonario – rata ${r.n} di ${P.length}`, imp: r.cap, anno: a.annoImposta || '', rat, scad: 'saldo' });
+    if (r.int) righe.push({ sez: 'erario', cod: a.codIntRate || (formale ? '9007' : '9002'), desc: 'Interessi di rateazione', imp: r.int, anno: a.annoImposta || '', rat, scad: 'saldo' });
+  } else {
+    for (const x of a.righe || []) { const imp = quota(num(x.imposta) + num(x.interessi) + (a.sanzOverride !== '' && a.sanzOverride != null ? 0 : num(x.sanzione) * rid)); if (imp > 0) righe.push({ sez: 'erario', cod: x.cod || '', desc: x.descr || 'Avviso bonario', imp, anno: x.anno || a.annoImposta || '', rat: '', scad: 'saldo' }); }
+    if (a.sanzOverride !== '' && a.sanzOverride != null && num(a.sanzOverride)) righe.push({ sez: 'erario', cod: '', desc: 'Sanzione ridotta (codice dalla comunicazione)', imp: quota(num(a.sanzOverride)), anno: a.annoImposta || '', rat: '', scad: 'saldo' });
+  }
   const avvisi = ['Indica nel Modello F24 il codice atto riportato nella comunicazione' + (a.codiceAtto ? ` (${a.codiceAtto})` : '') + '.'];
   if (righe.some(x => !x.cod)) avvisi.push('Alcune righe non hanno il codice tributo: completale con quelli della comunicazione.');
   SL.apriF24({ app: 'ade', modello: 'Avviso bonario', anno: String(a.annoImposta || ''), contrib: { cf: c.cf || c.piva || '', cognome: c.tipo === 'PF' ? c.cognome || nomeCli(c) : nomeCli(c), nome: c.tipo === 'PF' ? c.nome || '' : '' }, noMagg: true, noAcc2: true, crediti: [], avvisi,
@@ -662,7 +668,7 @@ $('#info').innerHTML = `<h2>Regole applicate negli avvisi bonari</h2><div class=
   <div><span>Sanzione per omesso versamento</span><span>25% per le violazioni dal 1° settembre 2024 (prima 30%)</span></div>
   <div><span>Controllo automatico (36-bis, 54-bis)</span><span>sanzione ridotta a un terzo: 8,33% (10% per le violazioni precedenti)</span></div>
   <div><span>Controllo formale (36-ter)</span><span>sanzione ridotta a due terzi: 16,67% (20% per le violazioni precedenti)</span></div>
-  <div><span>Rateazione</span><span>fino a 20 rate trimestrali per qualunque importo; prima rata nel termine di pagamento, le successive entro l’ultimo giorno di ciascun trimestre successivo, con gli interessi al 3,5% annuo (codice 9002)</span></div>
+  <div><span>Rateazione</span><span>fino a 20 rate trimestrali per qualunque importo; prima rata nel termine di pagamento, le successive entro l’ultimo giorno di ciascun trimestre successivo, con gli interessi al 3,5% annuo. In F24 la rata va con il codice 9001 e gli interessi con il 9002 (controllo formale: 9006 e 9007), con il numero della rata nel campo rateazione</span></div>
   <div><span>Decadenza</span><span>mancato pagamento della prima rata o di una rata successiva oltre il termine della rata seguente: iscrizione a ruolo con sanzione piena</span></div></div>
   <p class="note" style="margin-top:10px">La sanzione ridotta si calcola sulla sanzione piena delle righe; se la comunicazione indica già l’importo ridotto, scrivilo nel campo apposito e prevale sul calcolo. I codici tributo e il codice atto si riportano dalla comunicazione.</p>`;
 
