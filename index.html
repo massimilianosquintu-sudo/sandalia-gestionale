@@ -287,6 +287,8 @@ legend{font-weight:700;font-size:14px;padding:0 6px}
           <button type="button" class="btn" id="arch-esporta" title="Clienti, dati dello Studio e contabilità in un file JSON">Esporta archivio</button>
           <button type="button" class="btn" id="arch-importa" title="Carica un archivio esportato dal Portale oppure il file delle dichiarazioni esportato dalla Suite Dichiarazioni o dalle web app">Importa archivio</button>
           <input type="file" id="arch-file" accept=".json,application/json" multiple hidden>
+          <button type="button" class="btn" id="vis-nuovo" title="Crea la scheda leggendo il PDF della visura camerale con l’agente AI">Nuovo da visura camerale</button>
+          <input type="file" id="vis-file" accept=".pdf,application/pdf" hidden>
           <button type="button" class="btn pri" id="cl-nuovo">Nuovo cliente</button>
         </div>
       </div>
@@ -303,6 +305,7 @@ legend{font-weight:700;font-size:14px;padding:0 6px}
       <div class="sch-top">
         <button type="button" class="btn ghost" id="cl-indietro">← Clienti</button>
         <h1 id="cl-titolo">Nuovo cliente</h1>
+        <button type="button" class="btn" id="vis-scheda" title="Aggiorna la scheda con i dati della visura camerale (PDF): puoi anche trascinare il file sulla scheda">Importa da visura camerale</button>
         <button type="button" class="btn" id="cl-attiva">Imposta come cliente attivo</button>
       </div>
       <div class="scheda">
@@ -371,6 +374,8 @@ legend{font-weight:700;font-size:14px;padding:0 6px}
           <div id="k-soci"></div>
           <div class="row" style="margin-top:10px"><button type="button" class="btn sm" id="k-soci-add">Aggiungi socio</button><span class="h" id="k-soci-h" role="status"></span></div>
           </fieldset>
+
+          <fieldset id="k-cam-box"><legend>Dati camerali (dalla visura)</legend><div id="k-cam"></div></fieldset>
 
           <fieldset><legend>Intermediario per l’invio telematico</legend><div class="fg">
             <label class="fld" for="k-int-cf">Codice fiscale dell’intermediario<input id="k-int-cf" class="mono" maxlength="16" autocomplete="off"><span class="h" id="k-int-h"></span></label>
@@ -1180,6 +1185,7 @@ function prefill(app, c, anno) {
   if (SUITE_QS[app]) {
     const Q = {}; SUITE_QS[app].forEach(q => Q[q] = [{}]);
     if ((app === 'sc' || app === 'sp') && at) Q.RF[0].RF001001 = at;
+    if ((app === 'sc' || app === 'sp') && typeof visRO === 'function') visRO(app, c, Q);
     if (app === 'iva' && at) Q.VA[0].VA002001 = at;
     return { v: 1, B: frontespizio(app, c, Y), Q, example: false, origine: { app: 'Anagrafica dello Studio', esportato: new Date().toISOString() } };
   }
@@ -1436,6 +1442,7 @@ function apriScheda(id) {
   visibilita();
   for (const k of ['capSottoscritto', 'capVersato']) { const el = $(k === 'capSottoscritto' ? '#k-cap-sott' : '#k-cap-vers'); el.value = c[k] === '' || c[k] == null ? '' : socFmt(c[k]); }
   SOCI = (c.soci || []).map(x => ({ ...x })); renderSoci();
+  if (typeof visCaricaScheda === 'function') visCaricaScheda(SCHEDA.nuovo ? null : c);
   ['k-cf-h', 'k-piva-h', 'k-rapp-h', 'k-int-h', 'k-sede-h', 'k-res-h', 'k-ateco-h', 'k-rea-h'].forEach(h => hint(h, ''));
   if (c.cf) verificaCf('k-cf', 'k-cf-h', (c.tipo || 'SC') === 'PF' ? 'vuoti' : false);
   $('#cl-titolo').textContent = SCHEDA.nuovo ? 'Nuovo cliente' : nomeCli(c);
@@ -1575,6 +1582,7 @@ function leggiForm() {
   const o = {};
   for (const [fid, k, tr] of CAMPI) { let v = $('#' + fid).value; v = typeof v === 'string' ? v.trim() : v; if (tr === 'up') v = up(v).replace(/\s/g, k.endsWith('Cf') || k === 'cf' ? '' : ' '); if (tr === 'cifre') v = cifre(v); if (tr === 'importo') v = v === '' ? '' : socNum(v); o[k] = v; }
   o.soci = ['SP', 'SC'].includes(o.tipo) ? SOCI.map(socPulito).filter(x => x.nome || x.cf) : [];
+  if (window.VIS && VIS.cam) o.camerale = VIS.cam.rimosso ? null : VIS.cam;
   if (o.tipo === 'PF') { o.denominazione = o.denominazione || ''; } else { o.cognome = ''; o.nome = ''; }
   return o;
 }
@@ -1609,6 +1617,13 @@ $('#cl-form').addEventListener('submit', async e => {
     if (lk.semp) { await scriviModulo('semp', versoOrd(c, lk.semp)); fatti.push('Contabilità Semplificata'); if (!c.sempId) c.sempId = lk.semp.id; }
     if (lk.forf) { await scriviModulo('forf', versoForf(c, lk.forf)); fatti.push('Contabilità Forfettaria'); if (!c.forfId) c.forfId = lk.forf.id; }
     if ((lk.ord && !base?.ordId) || (lk.semp && !base?.sempId) || (lk.forf && !base?.forfId)) await cliPut(c);
+    /* azienda nelle contabilità richiesta dall'importazione della visura */
+    const vc = window.VIS && VIS.crea;
+    if (vc && !c.ordId && !c.sempId && !c.forfId) {
+      try { const doc = { id: uid(), ...versoOrd(c, null, vc === 'semp') }; await scriviModulo(vc, doc); c[vc === 'semp' ? 'sempId' : 'ordId'] = doc.id; await cliPut(c); fatti.push(vc === 'semp' ? 'Contabilità Semplificata (azienda creata)' : 'Contabilità Ordinaria (azienda creata)'); }
+      catch (er) { console.error('Creazione azienda', er); fatti.push('creazione dell’azienda in contabilità non riuscita'); }
+    }
+    if (window.VIS) VIS.crea = null;
     SCHEDA = c;
     const xb = xbrlAggiorna(c); if (xb.length) fatti.push(`il Bilancio XBRL aperto (${xb.join(', ')})`);
     msg.textContent = (base ? 'Modifiche salvate.' : 'Cliente creato.') + (fatti.length ? ` Aggiornata anche: ${fatti.join(' e ')}.` : '');
@@ -2220,6 +2235,530 @@ function stampaPortale(tipo) {
 }
 $('#printBtn').addEventListener('click', () => stampaPortale('print'));
 $('#pdfBtn').addEventListener('click', () => stampaPortale('pdf'));
+const VisuraLocale = (function () {
+  'use strict';
+  const DT = /(\d{2})\/(\d{2})\/(\d{4})/;
+  const iso = s => { const m = DT.exec(s || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+  const num = s => { if (s == null) return null; const t = String(s).replace(/\s|€/g, ''); if (!/\d/.test(t)) return null; const n = Number(t.replace(/\./g, '').replace(',', '.')); return isFinite(n) ? n : null; };
+  const pulisci = s => String(s || '').replace(/\s+/g, ' ').replace(/\s+([,.;:])/g, '$1').trim();
+  const RCF = '[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]';
+  const RE_CFP = new RegExp('^' + RCF + '$');
+  const PAROLE_SEZ = /^(?:REGISTRO IMPRESE|ARCHIVIO UFFICIALE|DOCUMENTO N|FASCICOLO|VISURA|CAMERA DI COMMERCIO|SERVIZIO REALIZZATO|INDICE|PAGINA)\b/;
+
+  function normalizza(t) {
+    return String(t || '').replace(/\r/g, '').replace(/[‘’´`]/g, "'").replace(/[“”]/g, '"').replace(/ /g, ' ')
+      .replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n');
+  }
+  /* togli le intestazioni ripetute in ogni pagina, che spezzano le sezioni */
+  function senzaIntestazioni(T) {
+    return T.split('\n').filter(l => !/^Registro Imprese Archivio ufficiale della CCIAA/i.test(l) && !/^Documento n\s*\.\s*\S+ estratto dal Registro Imprese/i.test(l) &&
+      !/^(?:Fascicolo storico|Visura ordinaria|Visura storica)[^\n]*\d+ di \d+$/i.test(l) && !/^Servizio realizzato da InfoCamere/i.test(l)).join('\n');
+  }
+  const primo = (F, re, g = 1) => { const m = re.exec(F); return m ? pulisci(m[g]) : ''; };
+  /* inizi in ordine di preferenza: per i titoli numerati (presenti anche nell'indice) vale l'ultima occorrenza */
+  function sezione(F, inizi, fini) {
+    let a = -1;
+    for (const r of inizi) { const g = new RegExp(r.source, 'g'); let m, ult = null; while ((m = g.exec(F))) ult = m; if (ult) { a = ult.index + ult[0].length; break; } }
+    if (a < 0) return '';
+    let b = F.length; const s = F.slice(a);
+    for (const r of fini) { const m = new RegExp(r.source).exec(s); if (m && a + m.index < b) b = a + m.index; }
+    return F.slice(a, b);
+  }
+  function denominazione(T, cf) {
+    const righe = T.split('\n').map(x => x.trim()).filter(Boolean);
+    const conteggio = new Map();
+    for (const r of righe) {
+      const m = /^(.{2,140}?)\s+Codice [Ff]iscale:?\s+(\d{11}|[A-Z0-9]{16})$/.exec(r);
+      if (m && !/Registro Imprese|n\.\s*iscr/i.test(m[1]) && (!cf || m[2] === cf)) conteggio.set(m[1], (conteggio.get(m[1]) || 0) + 1);
+    }
+    let best = '', n = 0; for (const [k, v] of conteggio) if (v > n) { best = k; n = v; }
+    if (best) return pulisci(best);
+    for (let i = 0; i < righe.length - 1; i++) {
+      if (/^(?:VISURA|FASCICOLO)\b.*(?:SOCIET|IMPRES|DITTA|ENTE|CONSORZ|COOPERATIV)/i.test(righe[i])) {
+        for (let j = i + 1; j < Math.min(righe.length, i + 4); j++) if (!PAROLE_SEZ.test(righe[j].toUpperCase()) && /[A-Z]/.test(righe[j])) return pulisci(righe[j]);
+      }
+    }
+    return '';
+  }
+
+  function tipoDaForma(f, den) {
+    const s = (String(f || '') + ' ' + String(den || '')).toLowerCase();
+    if (/impresa individuale|ditta individuale|imprenditore individuale/.test(s)) return { tipo: 'PF', forma: 'DI' };
+    if (/semplificata/.test(s) && /responsabilit/.test(s)) return { tipo: 'SC', forma: 'SRLS' };
+    if (/responsabilit[aà]'? limitata|\bs\.?r\.?l\b/.test(s)) return { tipo: 'SC', forma: 'SRL' };
+    if (/accomandita per azioni|\bs\.?a\.?p\.?a\b/.test(s)) return { tipo: 'SC', forma: 'SAPA' };
+    if (/per azioni|\bs\.?p\.?a\b/.test(s)) return { tipo: 'SC', forma: 'SPA' };
+    if (/cooperativ/.test(s)) return { tipo: 'SC', forma: 'COOP' };
+    if (/accomandita semplice|\bs\.?a\.?s\b/.test(s)) return { tipo: 'SP', forma: 'SAS' };
+    if (/nome collettivo|\bs\.?n\.?c\b/.test(s)) return { tipo: 'SP', forma: 'SNC' };
+    if (/societa'? semplice|società semplice|\bs\.?s\b\.?$/.test(s)) return { tipo: 'SP', forma: 'SS' };
+    if (/fondazione/.test(s)) return { tipo: 'ENC', forma: 'FOND' };
+    if (/associazion|consorzio|comitato|ente/.test(s)) return { tipo: 'ENC', forma: 'ENC' };
+    return { tipo: '', forma: '' };
+  }
+
+  /* persone con carica: amministratori, sindaci, titolari */
+  function persone(S) {
+    const out = [];
+    const re = /((?:[A-Z][a-zàèéìòù']+\.?|[A-Z]\.)(?:[ ](?:[A-Z][a-zàèéìòù']+|[a-zàèéìòù']+|[A-Z]\.))*)\s+([A-Z][A-Z'ÀÈÉÌÒÙ]+(?:[ -][A-Z][A-Z'ÀÈÉÌÒÙ]*)+)\s+((?:Rappresentante dell'[Ii]mpresa\s+)?)Nat[oa] (?:a|in)\s+(.+?)(?:\s+\(([A-Z]{2})\))?\s+il\s+(\d{2}\/\d{2}\/\d{4})\s+Codice fiscale:?\s*([A-Z0-9]{16})/g;
+    const ms = [...S.matchAll(re)];
+    ms.forEach((m, k) => {
+      const dopo = S.slice(m.index + m[0].length, k + 1 < ms.length ? ms[k + 1].index : S.length);
+      const cariche = [...dopo.matchAll(/carica\s+([a-zàèéìòù' ]{3,80}?)\s+(?=Nominat|Data|Durata|carica|poteri|$)/g)].map(x => pulisci(x[1]));
+      const carica = pulisci(m[1]) || cariche[0] || '';
+      out.push({
+        nome: pulisci(m[2]), cf: m[7], carica: carica.charAt(0).toUpperCase() + carica.slice(1).toLowerCase(),
+        cariche: [...new Set(cariche)], rappresentante: !!m[3] || /Rappresentante dell'[Ii]mpresa/.test(dopo.slice(0, 40)),
+        nascitaComune: pulisci(m[4]).toUpperCase(), nascitaProv: m[5] || 'EE', nascitaData: iso(m[6]),
+        dataNomina: iso(primo(dopo, /Nominat[oa] (?:con atto del|il)\s+(\d{2}\/\d{2}\/\d{4})/)),
+        durata: primo(dopo, /Durata in carica:?\s+(.+?)(?=\s+(?:Data presentazione|Data di prima|carica|Nominat|poteri|registro revisori|$))/),
+        revisore: /registro revisori legali/i.test(dopo)
+      });
+    });
+    const visti = new Map();
+    for (const p of out) { const v = visti.get(p.cf); if (!v) visti.set(p.cf, p); else { v.cariche = [...new Set([...v.cariche, ...p.cariche])]; v.rappresentante = v.rappresentante || p.rappresentante; } }
+    return [...visti.values()];
+  }
+
+  function soci(S, capitale) {
+    const out = [];
+    const re = /Codice fiscale:?\s*(\d{11}|[A-Z0-9]{16})/g;
+    const ms = [...S.matchAll(re)];
+    ms.forEach((m, k) => {
+      const prima = S.slice(k ? ms[k - 1].index + ms[k - 1][0].length : 0, m.index);
+      const dopo = S.slice(m.index + m[0].length, k + 1 < ms.length ? ms[k + 1].index : S.length);
+      const nomA = /((?:[A-Z0-9][A-Z0-9'&.,\-]*\s?)+)\s*$/.exec(prima.replace(/.*(?:Euro|versati:?\s*[\d.,]+|azioni ordinarie)\s*/s, ''));
+      let nome = nomA ? nomA[1] : '';
+      const cont = /^\s*((?:[A-Z0-9][A-Z0-9'&.,\-]*\s)+?)(?=Tipo di diritto|$)/.exec(dopo); if (cont && !/^\s*(?:Tipo|Domicilio)/.test(dopo)) nome += ' ' + cont[1];
+      const dir = /Tipo di diritto:?\s*([a-zàèéìòù' ]+?)(?=\s+[A-Z]|\s*$)/.exec(dopo);
+      const coda = dir ? /^\s*((?:[A-Z0-9][A-Z0-9'&.,\-]*\s?)+?)(?=\s+(?:Domicilio|Proprieta|Nuda|Usufrutto|Pegno|Comproprieta|Quota|Elenco|\d|$))/.exec(dopo.slice(dir.index + dir[0].length)) : null;
+      if (coda && /^\d{11}$/.test(m[1])) nome += ' ' + coda[1];
+      const val = /(?:nominali|Quota di nominali|pari a nominali):?\s*([\d.]+,\d{2})\s*Euro/i.exec(prima);
+      const vers = /versati:?\s*([\d.]+,\d{2})/i.exec(prima);
+      const d = (dir ? dir[1] : '').toLowerCase();
+      const diritto = /nuda/.test(d) ? 'nuda' : /usufrutt/.test(d) ? 'usufrutto' : /pegno/.test(d) ? 'pegno' : /compropriet/.test(d) ? 'comproprieta' : 'proprieta';
+      const valore = val ? num(val[1]) : null;
+      nome = pulisci(nome.replace(/\b(?:Proprieta'?|Quota|Euro)\b/g, ''));
+      if (!nome && !valore) return;
+      out.push({ nome, cf: m[1], tipo: RE_CFP.test(m[1]) ? 'PF' : 'PG', valoreNominale: valore, versato: vers ? num(vers[1]) : null,
+        percentuale: valore != null && capitale ? Math.round(valore / capitale * 10000) / 100 : null, diritto });
+    });
+    return out;
+  }
+
+  function unitaLocali(S) {
+    const out = [], blocchi = S.split(/(?=Unit[aà]'? [Ll]ocale n\.\s*\S+)/).filter(b => /^Unit[aà]'? [Ll]ocale/.test(b));
+    const per = new Map();
+    for (const b of blocchi) {
+      const n = /^Unit[aà]'? [Ll]ocale n\.\s*(\S+)/.exec(b)[1];
+      const u = per.get(n) || { numero: n, tipo: '', indirizzo: '', comune: '', prov: '', cap: '', dataApertura: '', ateco: '', attivita: '' };
+      const ind = /^Unit[aà]'? [Ll]ocale n\.\s*\S+\s+(.+?)\s+([A-Z'ÀÈÉÌÒÙ .\-]+?)\s*\(([A-Z]{2})\)\s+CAP\s+(\d{5})/.exec(b);
+      if (ind && !u.indirizzo) Object.assign(u, { indirizzo: pulisci(ind[1]), comune: pulisci(ind[2]), prov: ind[3], cap: ind[4] });
+      const ind2 = /indirizzo\s+([A-Z'ÀÈÉÌÒÙ .\-]+?)\s*\(([A-Z]{2})\)\s+(.+?)\s+CAP\s+(\d{5})/.exec(b);
+      if (ind2 && !u.indirizzo) Object.assign(u, { comune: pulisci(ind2[1]), prov: ind2[2], indirizzo: pulisci(ind2[3]), cap: ind2[4] });
+      const tipo = /^Unit[aà]'? [Ll]ocale n\.\s*\S+\s+([A-Z][a-zàèéìòù]+(?:[ ,]+[A-Za-zàèéìòù]+)*?)\s+(?=Data apertura|indirizzo|$)/.exec(b);
+      if (tipo && !u.tipo && !/^[A-Z]{2,}/.test(tipo[1])) u.tipo = pulisci(tipo[1]);
+      if (!u.dataApertura) u.dataApertura = iso(primo(b, /Data apertura:?\s*(\d{2}\/\d{2}\/\d{4})/));
+      if (!u.ateco) u.ateco = primo(b, /Codice:?\s*(\d{2}(?:\.\d{1,2}){1,2})\s*-/);
+      if (!u.attivita) u.attivita = primo(b, /Attivit[aà]'? esercitata\s+(?:DAL \d{2}\/\d{2}\/\d{4}\s+)?(.+?)\s+(?:Classificazione|Codice|Importanza|$)/);
+      per.set(n, u);
+    }
+    for (const u of per.values()) out.push(u);
+    return out;
+  }
+
+  const SEDE1 = F => { const i = F.search(/\b\d{1,2} Sedi secondarie ed unit[aà]'? locali\b(?![\s\S]*\b\d{1,2} Sedi secondarie ed unit)/); return i > 0 ? F.slice(0, i) : F; };
+  function leggi(testo) {
+    const N = normalizza(testo), T = senzaIntestazioni(N), F = T.replace(/\n+/g, ' '), G = N.replace(/\n+/g, ' ');
+    const r = { origine: 'lettore locale', avvisi: [] };
+    r.dataVisura = iso(primo(G, /estratto dal Registro Imprese in data\s+(\d{2}\/\d{2}\/\d{4})/));
+    r.documento = primo(G, /Documento n\s*\.\s*([A-Z]?\s?\d{5,})/).replace(/\s/g, '');
+    r.cf = primo(F, /Codice fiscale e n(?:\.|umero)\s*(?:iscr\.|d'iscrizione|di iscrizione)[^0-9A-Z]{0,40}?(?:Registro Imprese\s+)?(\d{11}|[A-Z0-9]{16})\b/i) || primo(F, /Codice [Ff]iscale:?\s+(\d{11})\b/);
+    r.piva = primo(F, /Partita IVA:?\s+(\d{11})\b/);
+    r.denominazione = denominazione(T, r.cf);
+    r.pec = primo(F, /(?:Indirizzo PEC|Domicilio digitale\/PEC|Domicilio digitale)\s*:?\s*([^\s@]+@[^\s]+?)(?=[\s,;]|$)/i).toLowerCase();
+    const rea = /Numero REA\s*:?\s*([A-Z]{2})\s*-\s*(\d{1,7})/.exec(F) || /\(REA\)\s*(?:.{0,400}?)\b([A-Z]{2}) - (\d{3,7})\b/.exec(F);
+    r.rea = rea ? `${rea[1]}-${rea[2]}` : '';
+    r.cciaa = primo(T, /Camera di Commercio(?: Industria,? Artigianato e Agricoltura)?(?: di)?\s+([A-Z'][A-Z' \-]+?)\s*(?:\n|$)/);
+    r.formaGiuridica = primo(F, /Forma giuridica:?\s+(.+?)\s+(?=Data atto|Data iscrizione|Data ultimo|Data costituzione|Estremi|Sede|$)/);
+    r.dataCostituzione = iso(primo(F, /Data atto di costituzione:?\s*(\d{2}\/\d{2}\/\d{4})/));
+    r.dataIscrizione = iso(primo(F, /Data iscrizione:?\s*(\d{2}\/\d{2}\/\d{4})/));
+    r.dataInizio = iso(primo(F, /Data inizio(?: dell')? ?attivit[aà]'?(?: dell'impresa)?:?\s*(\d{2}\/\d{2}\/\d{4})/i));
+    r.durata = iso(primo(F, /Data termine:?\s*(\d{2}\/\d{2}\/\d{4})/));
+    const st = primo(F, /Stato attivit[aà]'?:?\s+(attiva|inattiva|sospesa|cessata|in liquidazione|liquidazione)/i).toLowerCase();
+    const liq = /in liquidazione|scioglimento e liquidazione|messa in liquidazione/i.test(r.formaGiuridica + ' ' + r.denominazione + ' ' + F.slice(0, 4000));
+    r.stato = /cessat/.test(st) ? 'cessata' : liq || /liquidaz/.test(st) ? 'liquidazione' : st === 'inattiva' ? 'inattiva' : 'attiva';
+    r.dataLiquidazione = r.stato === 'liquidazione' ? iso(primo(F, /(?:scioglimento e (?:messa in )?liquidazione|messa in liquidazione|Data delibera(?: di)? scioglimento|scioglimento)[^\d]{0,80}(\d{2}\/\d{2}\/\d{4})/i)) : '';
+    r.attivita = primo(F, /Attivit[aà]'? esercitata:?\s+(?:DAL \d{2}\/\d{2}\/\d{4}\s+)?(.+?)\s+(?=Codice ATECO|Codice NACE|Classificazione|Attivit[aà]'? import|Importanza|$)/);
+    const codAteco = primo(F, /Codice ATECO(?: 2025)?:?\s+(\d{2}(?:\.\d{1,2}){0,2})/) || primo(SEDE1(F), /Codice:?\s*(\d{2}(?:\.\d{1,2}){1,2})\s*-\s*.{0,160}?Importanza:?\s*(?:prevalente|primaria)/);
+    r.ateco = { codice: codAteco, descrizione: codAteco ? primo(F, new RegExp('Codice:?\\s*' + codAteco.replace(/\./g, '\\.') + '(?:\\.\\d+)?\\s*-\\s*(.+?)\\s+(?:Importanza|Data inizio|\\(classificazione)')) : '' };
+    const sott = primo(F, /Sottoscritto:?\s*([\d.]+,\d{2})/), vers = primo(F, /Versato:?\s*([\d.]+,\d{2})/), del = primo(F, /Deliberato:?\s*([\d.]+,\d{2})/), cs = primo(F, /Capitale sociale(?: in Euro)?:?\s+([\d.]+,\d{2})/);
+    r.capitale = { deliberato: num(del), sottoscritto: num(sott) ?? num(cs), versato: num(vers) };
+    const sistema = primo(F, /(?:forme amministrative|Forma amministrativa(?: adottata)?|Sistema di amministrazione(?: adottato)?):?\s+(.+?)\s*(?:\(in carica\)|Numero|Soggetto|Oggetto|$)/);
+    r.sistemaAmministrazione = sistema.length < 90 ? sistema : '';
+    const ogg = [...F.matchAll(/Oggetto sociale:?\s+(.+?)\s+(?=Altri riferimenti statutari|Poteri|Estremi di costituzione|Poteri da statuto|Clausole|Patti sociali|Informazioni patrimoniali|\d+ Capitale e strumenti|Capitale sociale|$)/g)].map(m => pulisci(m[1]));
+    r.oggettoSociale = ogg.filter(x => !/\.\.\.\s*$/.test(x)).sort((a, b) => b.length - a.length)[0] || ogg.sort((a, b) => b.length - a.length)[0] || '';
+    const sedi = [...F.matchAll(/Indirizzo Sede(?: legale)?:?\s+([A-Z'ÀÈÉÌÒÙ .\-]+?)\s*\(([A-Z]{2})\)\s+(.{3,160}?)\s+CAP\s+(\d{5})/g)].sort((x, y) => x[3].length - y[3].length);
+    const sede = sedi[0];
+    if (sede) { const com = pulisci(sede[1]).replace(/\s*-\s*.*$/, ''); const esc = com.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      r.sede = { comune: com, prov: sede[2], indirizzo: pulisci(sede[3]).replace(new RegExp('\\s*-\\s*' + esc + '(?=\\s|$)'), '').replace(/\s+CAP$/, ''), cap: sede[4] }; }
+    else r.sede = { comune: '', prov: '', indirizzo: '', cap: '' };
+    const ft = tipoDaForma(r.formaGiuridica, r.denominazione); r.tipoImpresa = ft.tipo; r.forma = ft.forma;
+
+    const fineSez = [/\b\d{1,2} (?:Sindaci|Titolari di altre cariche|Trasferimenti d'azienda|Partecipazioni in altre|Attivit[aà], albi|Sedi secondarie|Storia delle modifiche|Aggiornamento impresa|Allegati)\b/, /Elenco sindaci/, /Elenco dei soci/];
+    const SA = sezione(F, [/Elenco amministratori/, /\b6 Amministratori\b/, /\b\d Amministratori\b/], fineSez);
+    const SS = sezione(F, [/Elenco sindaci, membri degli organi di controllo/, /Elenco sindaci/, /\b7 Sindaci, membri organi di controllo\b/], [/\b\d{1,2} (?:Titolari di altre cariche|Trasferimenti d'azienda|Attivit[aà], albi|Sedi secondarie|Storia delle modifiche|Aggiornamento impresa|Allegati)\b/]);
+    const SO = sezione(F, [/Elenco dei soci e degli altri titolari di diritti su azioni o quote sociali/, /Elenco dei soci/], [/\b\d (?:Partecipazioni in altre|Amministratori)\b/, /Elenco amministratori/, /Partecipazioni in altre societ/]);
+    const SU = sezione(F, [/\b\d{1,2} Sedi secondarie ed unit[aà]'? locali\b/], [/\b\d{1,2} (?:Storia delle modifiche|Aggiornamento impresa|Allegati|Trasferimenti)\b/]);
+    const ST = sezione(F, [/\bTitolare(?: firmatario)?\b/], [/\b\d (?:Attivit|Sedi|Albi)/]);
+    r.amministratori = SA ? persone(SA) : [];
+    r.organiControllo = SS ? persone(SS) : [];
+    const cap = r.capitale.sottoscritto || num(primo(SO, /Capitale sociale dichiarato[^\d]{0,120}([\d.]+,\d{2})\s*Euro/));
+    r.soci = SO ? soci(SO, cap) : [];
+    r.unitaLocali = SU ? unitaLocali(SU) : [];
+    if (r.tipoImpresa === 'PF') { const t = persone(ST || F)[0]; if (t) r.titolare = t; }
+    if (!r.cf) r.avvisi.push('Codice fiscale non trovato');
+    if (!r.denominazione) r.avvisi.push('Denominazione non trovata');
+    return r;
+  }
+  return { leggi, tipoDaForma };
+})();
+
+/* ======================= VISURA CAMERALE: importazione nella scheda cliente =======================
+   Il PDF della visura si legge con l'agente AI dello Studio (proxy claude-proxy) e con il lettore
+   locale; i dati si confrontano con la scheda prima di essere applicati. */
+window.VIS = { cam: null, crea: null, nuovo: false };
+const VIS_PDF = ['https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'];
+let visPdfP = null;
+function visScript(src) { return new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ko(new Error('Il componente di lettura dei PDF non è raggiungibile: serve la connessione a Internet.')); document.head.appendChild(s); }); }
+function visPdfjs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (!visPdfP) visPdfP = (async () => { for (const u of VIS_PDF) await visScript(u); window.pdfjsLib.GlobalWorkerOptions.workerSrc = VIS_PDF[0]; return window.pdfjsLib; })().catch(e => { visPdfP = null; throw e; });
+  return visPdfP;
+}
+/* testo del PDF ricostruito per righe (stessa altezza sulla pagina), da sinistra a destra */
+async function visTesto(file) {
+  const lib = await visPdfjs();
+  const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pagine = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const p = await pdf.getPage(i), tc = await p.getTextContent(), righe = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const y = it.transform[5], x = it.transform[4];
+      let r = righe.find(q => Math.abs(q.y - y) < 2.5); if (!r) { r = { y, t: [] }; righe.push(r); }
+      r.t.push({ x, s: it.str });
+    }
+    righe.sort((a, b) => b.y - a.y);
+    pagine.push(righe.map(r => r.t.sort((a, b) => a.x - b.x).map(t => t.s).join(' ').replace(/\s+/g, ' ').trim()).join('\n'));
+  }
+  return { testo: pagine.join('\n\n'), pagine: pdf.numPages };
+}
+
+const VIS_SCHEMA = `{"denominazione":"","formaGiuridica":"","tipoImpresa":"SC|SP|PF|ENC","cf":"","piva":"","pec":"","rea":"SS-123456","cciaa":"","dataIscrizione":"AAAA-MM-GG","dataCostituzione":"","dataInizio":"","durata":"data termine della società","stato":"attiva|inattiva|liquidazione|cessata","dataLiquidazione":"",
+"sede":{"indirizzo":"via e numero civico","comune":"","prov":"","cap":""},"ateco":{"codice":"","descrizione":""},"attivita":"attività esercitata","capitale":{"deliberato":0,"sottoscritto":0,"versato":0},
+"sistemaAmministrazione":"","oggettoSociale":"testo integrale","titolare":{"nome":"COGNOME NOME","cf":""},
+"soci":[{"nome":"","cf":"","tipo":"PF|PG","valoreNominale":0,"versato":0,"percentuale":0,"diritto":"proprieta|nuda|usufrutto|comproprieta|pegno"}],
+"amministratori":[{"nome":"COGNOME NOME","cf":"","carica":"","cariche":[""],"rappresentante":true,"dataNomina":"","durata":""}],
+"organiControllo":[{"nome":"","cf":"","carica":"","dataNomina":"","durata":"","revisore":true}],
+"unitaLocali":[{"numero":"","tipo":"","indirizzo":"","comune":"","prov":"","cap":"","dataApertura":"","ateco":"","attivita":""}],
+"dataVisura":"","documento":""}`;
+async function visAgente(file, testo, pagine) {
+  const api = window.ClaudeAPI, s = api && api.sample && api.sample(); if (!s) return null;
+  const istr = `Sei l'assistente di uno studio commercialista italiano. Ti fornisco una visura camerale del Registro delle Imprese (InfoCamere). Estrai i dati dell'impresa e rispondi SOLO con un oggetto JSON con questa struttura:\n${VIS_SCHEMA}\n
+Regole: date nel formato AAAA-MM-GG; importi come numeri (10000.5); nomi e denominazioni in maiuscolo come nella visura, persone come "COGNOME NOME"; codici fiscali senza spazi; sede.indirizzo senza comune, provincia e CAP.
+Indica solo le persone e le cariche in carica alla data della visura, non quelle cessate o riportate nella storia delle modifiche. "rappresentante" è true per chi ha la rappresentanza dell'impresa.
+Per i soci usa l'ultimo elenco depositato; se la percentuale non è indicata calcolala dal valore nominale sul capitale sociale. Per l'impresa individuale compila "titolare" e lascia vuoti soci e amministratori.
+In organiControllo metti sindaci effettivi e supplenti, revisore unico o società di revisione. Usa null per i dati assenti e non inventare nulla.`;
+  if (pagine && pagine <= 60 && file.size < 15e6) return s.json(istr, { documents: [file] });
+  if (testo.replace(/\s/g, '').length > 500) return s.json(istr + '\n\nTesto della visura (estratto dal PDF):\n' + testo.slice(0, 160000));
+  if (file.size < 15e6) return s.json(istr, { documents: [file] });
+  throw new Error('La visura è troppo grande per l’agente: usa la visura ordinaria anziché il fascicolo storico.');
+}
+
+/* ---------- normalizzazione e confronto dei risultati ---------- */
+const visStr = v => v == null ? '' : String(v).replace(/\s+/g, ' ').trim();
+const visCfPul = v => up(visStr(v)).replace(/[^A-Z0-9]/g, '');
+const visIso = v => { const s = visStr(v); if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s; const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(s); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
+const visNum = v => { if (v == null || v === '') return null; if (typeof v === 'number') return isFinite(v) ? v : null; const t = String(v).replace(/\s|€|%/g, ''); const n = Number(/,\d{1,2}$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '')); return isFinite(n) ? n : null; };
+function visNorm(r) {
+  if (!r || typeof r !== 'object') return null;
+  const o = { ...r };
+  for (const k of ['denominazione', 'formaGiuridica', 'pec', 'cciaa', 'attivita', 'sistemaAmministrazione', 'oggettoSociale', 'documento', 'stato']) o[k] = visStr(o[k]);
+  o.cf = visCfPul(o.cf); o.piva = visCfPul(o.piva).replace(/\D/g, ''); o.pec = o.pec.toLowerCase(); o.rea = up(visStr(o.rea)).replace(/\s/g, '').replace(/^([A-Z]{2})(\d)/, '$1-$2');
+  for (const k of ['dataIscrizione', 'dataCostituzione', 'dataInizio', 'durata', 'dataLiquidazione', 'dataVisura']) o[k] = visIso(o[k]);
+  o.sede = { indirizzo: visStr(o.sede && o.sede.indirizzo), comune: up(visStr(o.sede && o.sede.comune)), prov: up(visStr(o.sede && o.sede.prov)), cap: visStr(o.sede && o.sede.cap).replace(/\D/g, '') };
+  o.ateco = typeof o.ateco === 'string' ? { codice: o.ateco, descrizione: '' } : { codice: visStr(o.ateco && o.ateco.codice), descrizione: visStr(o.ateco && o.ateco.descrizione) };
+  o.capitale = { deliberato: visNum(o.capitale && o.capitale.deliberato), sottoscritto: visNum(o.capitale && o.capitale.sottoscritto), versato: visNum(o.capitale && o.capitale.versato) };
+  const pers = l => (Array.isArray(l) ? l : []).filter(x => x && (x.nome || x.cf)).map(x => ({ ...x, nome: up(visStr(x.nome)), cf: visCfPul(x.cf), carica: visStr(x.carica), cariche: Array.isArray(x.cariche) ? x.cariche.map(visStr).filter(Boolean) : [], rappresentante: !!x.rappresentante, dataNomina: visIso(x.dataNomina), durata: visStr(x.durata) }));
+  o.amministratori = pers(o.amministratori); o.organiControllo = pers(o.organiControllo);
+  o.soci = (Array.isArray(o.soci) ? o.soci : []).filter(x => x && (x.nome || x.cf)).map(x => { const cf = visCfPul(x.cf); return { nome: up(visStr(x.nome)), cf, tipo: x.tipo === 'PG' || /^\d{11}$/.test(cf) ? 'PG' : 'PF', valoreNominale: visNum(x.valoreNominale), versato: visNum(x.versato), percentuale: visNum(x.percentuale), diritto: ['proprieta', 'nuda', 'usufrutto', 'comproprieta', 'pegno'].includes(x.diritto) ? x.diritto : 'proprieta' }; });
+  o.unitaLocali = (Array.isArray(o.unitaLocali) ? o.unitaLocali : []).filter(Boolean).map(u => ({ numero: visStr(u.numero), tipo: visStr(u.tipo), indirizzo: visStr(u.indirizzo), comune: up(visStr(u.comune)), prov: up(visStr(u.prov)), cap: visStr(u.cap), dataApertura: visIso(u.dataApertura), ateco: visStr(u.ateco), attivita: visStr(u.attivita) }));
+  if (o.titolare && typeof o.titolare === 'object') o.titolare = { ...o.titolare, nome: up(visStr(o.titolare.nome)), cf: visCfPul(o.titolare.cf) }; else o.titolare = null;
+  const st = o.stato.toLowerCase(); o.stato = /cessat/.test(st) ? 'cessata' : /liquid/.test(st) ? 'liquidazione' : /inattiv/.test(st) ? 'inattiva' : 'attiva';
+  const ft = VisuraLocale.tipoDaForma(o.formaGiuridica, o.denominazione);
+  if (!['SC', 'SP', 'PF', 'ENC'].includes(o.tipoImpresa)) o.tipoImpresa = ft.tipo; o.forma = ft.forma || o.forma || '';
+  if (o.tipoImpresa !== ft.tipo && ft.tipo) o.tipoImpresa = ft.tipo;
+  o.avvisi = Array.isArray(o.avvisi) ? o.avvisi : [];
+  return o;
+}
+function visUnisci(ai, loc) {
+  if (!ai) return loc; if (!loc) return ai;
+  const vuoto = v => v == null || v === '' || (Array.isArray(v) && !v.length);
+  const o = { ...loc };
+  for (const [k, v] of Object.entries(ai)) {
+    if (vuoto(v)) continue;
+    if (v && typeof v === 'object' && !Array.isArray(v) && loc[k] && typeof loc[k] === 'object') { o[k] = { ...loc[k] }; for (const [kk, vv] of Object.entries(v)) if (!vuoto(vv)) o[k][kk] = vv; }
+    else o[k] = v;
+  }
+  /* dati di nascita e nomina dal lettore locale quando l'agente non li riporta */
+  for (const l of ['amministratori', 'organiControllo']) o[l] = (o[l] || []).map(p => { const q = (loc[l] || []).find(x => x.cf === p.cf); return q ? { ...q, ...Object.fromEntries(Object.entries(p).filter(([, v]) => !vuoto(v))) } : p; });
+  if ((loc.oggettoSociale || '').length > (o.oggettoSociale || '').length + 40 && !/\.\.\.\s*$/.test(loc.oggettoSociale)) o.oggettoSociale = loc.oggettoSociale;
+  o.origine = 'agente AI e lettore locale'; o.avvisi = [...(loc.avvisi || []).filter(a => !/non trovat/.test(a)), ...(ai.avvisi || [])];
+  return o;
+}
+const visCfOk = cf => { cf = visCfPul(cf); if (/^\d{11}$/.test(cf)) return pivaOk(cf); const d = decodCf(cf); return !!(d && d.controllo); };
+/* cognome e nome dalla stringa "COGNOME NOME" con la verifica sul codice fiscale */
+const visCodC = s => { const t = up(s).replace(/[^A-Z]/g, ''), c = t.replace(/[AEIOU]/g, ''), v = t.replace(/[^AEIOU]/g, ''); return (c + v + 'XXX').slice(0, 3); };
+const visCodN = s => { const t = up(s).replace(/[^A-Z]/g, ''), c = t.replace(/[AEIOU]/g, ''), v = t.replace(/[^AEIOU]/g, ''); return c.length >= 4 ? c[0] + c[2] + c[3] : (c + v + 'XXX').slice(0, 3); };
+function visDividi(nome, cf) {
+  const p = visStr(nome).split(' ').filter(Boolean); cf = visCfPul(cf);
+  if (p.length < 2) return [p.join(' '), ''];
+  if (RE_CF.test(cf)) for (let i = 1; i < p.length; i++) { const c = p.slice(0, i).join(' '), n = p.slice(i).join(' '); if (visCodC(c) === cf.slice(0, 3) && visCodN(n) === cf.slice(3, 6)) return [c, n]; }
+  return [p[0], p.slice(1).join(' ')];
+}
+const visTitolo = s => visStr(s).toLowerCase().replace(/(^|[\s\-'(])([a-zà-ù])/g, (m, a, b) => a + b.toUpperCase());
+function visRapp(r) {
+  const a = r.amministratori || [], tutte = p => [p.carica, ...(p.cariche || [])].join(' ').toLowerCase();
+  return a.find(p => p.rappresentante && /liquidator/.test(tutte(p))) || a.find(p => p.rappresentante && /amministratore unico|presidente|socio amministratore/.test(tutte(p))) || a.find(p => p.rappresentante) || (a.length === 1 ? a[0] : null);
+}
+
+/* ---------- finestra ---------- */
+function visStile() {
+  if (document.getElementById('vis-css')) return;
+  const st = document.createElement('style'); st.id = 'vis-css';
+  st.textContent = `.vis-ov{position:fixed;inset:0;background:rgba(10,20,24,.5);z-index:9998;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:36px 14px}
+.vis-box{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;max-width:1040px;width:100%;padding:20px 22px 18px;box-shadow:0 18px 60px rgba(0,0,0,.25)}
+.vis-box h2{margin:0 0 4px;font-size:18px}.vis-box .sub{color:var(--muted);font-size:13px;margin:0 0 12px}
+.vis-box table.t tbody tr{cursor:default}.vis-box table.t td{padding:6px 10px;font-size:12.5px;vertical-align:top}.vis-box td.ck{width:28px}.vis-box td.old{color:var(--muted)}
+.vis-box td.new{font-weight:600}.vis-box tr.uguale td{opacity:.55}.vis-sez{margin:14px 0 6px;font-size:13.5px;font-weight:700;display:flex;gap:8px;align-items:center}
+.vis-box .tw{max-height:none;overflow:auto;border:1px solid var(--line);border-radius:8px}.vis-av{background:#fbf3df;color:#5c3e08;border-left:3px solid #A8761F;border-radius:4px;padding:7px 10px;font-size:12.5px;margin:8px 0}
+.vis-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}.vis-wait{display:flex;gap:12px;align-items:center;font-size:14px}
+.vis-spin{width:20px;height:20px;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:visgira .8s linear infinite}@keyframes visgira{to{transform:rotate(360deg)}}
+.cam-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 16px;margin-bottom:10px}.cam-grid .fld{margin:0}
+.cam-tab{margin-top:12px}.cam-tab h3{font-size:13px;margin:0 0 6px;font-weight:600}.cam-tab table.t tbody tr{cursor:default}.cam-tab table.t td{font-size:12.5px;padding:6px 10px}
+.cam-vuoto{color:var(--muted);font-size:13px;margin:0}`;
+  document.head.appendChild(st);
+}
+function visFinestra(html) {
+  visStile();
+  const ov = document.createElement('div'); ov.className = 'vis-ov';
+  ov.innerHTML = `<div class="vis-box" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener('keydown', e => { if (e.key === 'Escape' && !ov.dataset.blocca) ov.remove(); });
+  return ov;
+}
+function visAttesa(ov, t) { ov.querySelector('.vis-box').innerHTML = `<div class="vis-wait"><span class="vis-spin" aria-hidden="true"></span><span>${esc(t)}</span></div>`; }
+
+/* ---------- lettura del file ---------- */
+function visAvvia(nuovo) { VIS.nuovo = !!nuovo; const f = $('#vis-file'); f.value = ''; f.click(); }
+async function visElabora(file) {
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { toast('Scegli il PDF della visura camerale.'); return; }
+  const ov = visFinestra(''); ov.dataset.blocca = '1'; visAttesa(ov, 'Lettura del PDF della visura…');
+  let testo = '', pagine = 0, loc = null, ai = null, errAi = '', errPdf = '';
+  try { const t = await visTesto(file); testo = t.testo; pagine = t.pagine; } catch (e) { errPdf = e.message || String(e); }
+  if (testo.replace(/\s/g, '').length > 300) { try { loc = visNorm(VisuraLocale.leggi(testo)); } catch (e) { console.warn('lettore locale', e); } }
+  const api = window.ClaudeAPI, conAgente = !!(api && api.attivo && api.attivo());
+  if (conAgente) {
+    visAttesa(ov, 'L’agente AI sta leggendo la visura: di solito bastano 20-40 secondi…');
+    try { ai = visNorm(await visAgente(file, testo, pagine)); } catch (e) { errAi = e.message || String(e); }
+  }
+  const r = visUnisci(ai, loc);
+  delete ov.dataset.blocca;
+  if (!r || (!r.cf && !r.denominazione)) {
+    const perche = [errPdf, errAi, !conAgente ? 'L’agente AI non è collegato: accedi all’archivio nel cloud dello Studio dalla Scrivania.' : '', !testo && !errPdf ? 'Il PDF non contiene testo (scansione): per leggerlo serve l’agente AI.' : ''].filter(Boolean);
+    ov.querySelector('.vis-box').innerHTML = `<h2>Visura non letta</h2><p class="sub">Non ho riconosciuto i dati di un’impresa in questo file.</p>${perche.map(p => `<div class="vis-av">${esc(p)}</div>`).join('')}<div class="vis-bar"><button type="button" class="btn pri" data-vis="chiudi">Chiudi</button></div>`;
+    ov.querySelector('[data-vis="chiudi"]').onclick = () => ov.remove();
+    return;
+  }
+  r.fonte = ai && loc ? 'agente AI, con verifica del lettore locale' : ai ? 'agente AI' : 'lettore locale (agente AI non collegato)';
+  if (errAi) r.avvisi.unshift('Agente AI non riuscito: ' + errAi + ' I dati sono quelli del lettore locale.');
+  if (!conAgente) r.avvisi.unshift('Agente AI non collegato: i dati sono stati letti con il lettore locale. Per la lettura completa (anche delle visure scansionate) accedi all’archivio nel cloud dello Studio.');
+  if (VIS.nuovo) {
+    const es = CLIENTI.find(c => stessoSoggetto(c, { cf: r.cf, piva: r.piva }));
+    apriScheda(es ? es.id : '');
+    if (es) r.avvisi.unshift(`${nomeCli(es)} è già in anagrafica: la visura aggiorna la sua scheda.`);
+  }
+  visRevisione(ov, r);
+}
+
+/* ---------- revisione e applicazione ---------- */
+function visProposte(r) {
+  const tipo = r.tipoImpresa || $('#k-tipo').value, rp = tipo === 'PF' ? null : visRapp(r), P = [];
+  const add = (id, lab, v, mostra) => { if (v == null || v === '') return; const el = $('#' + id); const att = el ? el.value : ''; P.push({ id, lab, v: String(v), att, mostra: mostra || String(v) }); };
+  if (tipo) add('k-tipo', 'Tipo di soggetto', tipo, { PF: 'Persona fisica o ditta individuale', SP: 'Società di persone', SC: 'Società di capitali', ENC: 'Ente non commerciale' }[tipo]);
+  if (r.forma) add('k-forma', 'Forma giuridica', r.forma, formaNome(r.forma) + (r.formaGiuridica ? ` (${r.formaGiuridica})` : ''));
+  if (tipo === 'PF') { const t = r.titolare || {}, [cg, nm] = visDividi(t.nome || r.denominazione, t.cf || r.cf); add('k-cognome', 'Cognome', cg); add('k-nome', 'Nome', nm); add('k-cf', 'Codice fiscale del titolare', t.cf || r.cf); }
+  else { add('k-den', 'Denominazione', r.denominazione); add('k-cf', 'Codice fiscale', r.cf); }
+  add('k-piva', 'Partita IVA', r.piva);
+  add('k-stato', 'Stato', r.stato === 'inattiva' ? 'attiva' : r.stato, r.stato === 'inattiva' ? 'Attiva (iscritta come inattiva)' : visTitolo(r.stato));
+  if (r.stato === 'liquidazione') add('k-liq', 'Messa in liquidazione', r.dataLiquidazione, ddmmyyyyIt(r.dataLiquidazione));
+  add('k-sede-ind', 'Sede: indirizzo', r.sede.indirizzo); add('k-sede-com', 'Sede: comune', r.sede.comune); add('k-sede-prov', 'Sede: provincia', r.sede.prov); add('k-sede-cap', 'Sede: CAP', r.sede.cap);
+  add('k-pec', 'PEC', r.pec);
+  add('k-ateco', 'Codice ATECO', r.ateco.codice, r.ateco.codice + (r.ateco.descrizione ? ' · ' + r.ateco.descrizione : ''));
+  add('k-att', 'Descrizione dell’attività', (r.ateco.descrizione || r.attivita || '').slice(0, 200));
+  add('k-inizio', 'Inizio attività', r.dataInizio, ddmmyyyyIt(r.dataInizio));
+  if (rp) { add('k-rapp-nome', 'Rappresentante legale', rp.nome); add('k-rapp-cf', 'Codice fiscale del rappresentante', rp.cf); add('k-rapp-car', 'Carica nei frontespizi', /liquidator/i.test([rp.carica, ...(rp.cariche || [])].join(' ')) ? '8' : '1', /liquidator/i.test([rp.carica, ...(rp.cariche || [])].join(' ')) ? '8 · Liquidatore' : '1 · Rappresentante legale o amministratore'); }
+  if (tipo === 'SP' || tipo === 'SC') {
+    add('k-cciaa', 'CCIAA', r.cciaa ? visTitolo(r.cciaa) : ''); add('k-rea', 'Numero REA', r.rea); add('k-ri-data', 'Iscrizione al Registro delle imprese', r.dataIscrizione, ddmmyyyyIt(r.dataIscrizione));
+    if (r.capitale.sottoscritto != null) add('k-cap-sott', 'Capitale sottoscritto (€)', socFmt(r.capitale.sottoscritto));
+    if (r.capitale.versato != null) add('k-cap-vers', 'Capitale versato (€)', socFmt(r.capitale.versato));
+    const conQ = r.soci.filter(s => s.diritto === 'proprieta' || s.diritto === 'comproprieta' || s.diritto === 'nuda');
+    if (r.soci.length) add('k-compagine', 'Compagine sociale', conQ.length === 1 ? 'unico' : 'piu', conQ.length === 1 ? 'Socio unico' : 'Più soci');
+  }
+  return P;
+}
+function ddmmyyyyIt(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : (d || ''); }
+function visRevisione(ov, r) {
+  const P = visProposte(r), tipo = r.tipoImpresa || $('#k-tipo').value, soc = tipo === 'SP' || tipo === 'SC';
+  const nomeEl = id => { const el = $('#' + id); if (!el) return ''; if (el.tagName === 'SELECT') { const o = [...el.options].find(o => o.value === el.value); return o ? o.textContent : el.value; } return el.value; };
+  const righe = P.map((p, i) => { const ug = up(p.att).trim() === up(p.v).trim(); return `<tr class="${ug ? 'uguale' : ''}"><td class="ck"><input type="checkbox" data-pi="${i}"${ug ? '' : ' checked'} aria-label="Applica ${esc(p.lab)}"></td><td>${esc(p.lab)}</td><td class="old">${esc(nomeEl(p.id)) || '—'}</td><td class="new">${esc(p.mostra)}</td></tr>`; }).join('');
+  const cfx = cf => cf ? `${esc(cf)}${visCfOk(cf) ? '' : ' <span style="color:var(--err,#b3261e)">· da verificare</span>'}` : '—';
+  const tabSoci = r.soci.length ? `<div class="tw"><table class="t"><thead><tr><th>Socio</th><th>Codice fiscale</th><th>Valore nominale</th><th>Quota</th><th>Diritto</th></tr></thead><tbody>${r.soci.map(s => `<tr><td>${esc(s.nome)}</td><td class="mono">${cfx(s.cf)}</td><td class="mono">${s.valoreNominale != null ? socFmt(s.valoreNominale) + ' €' : '—'}</td><td class="mono">${s.percentuale != null ? socFmt(s.percentuale) + '%' : '—'}</td><td>${esc(DIRITTI[s.diritto] || s.diritto)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const tabPers = l => `<div class="tw"><table class="t"><thead><tr><th>Nome</th><th>Codice fiscale</th><th>Carica</th><th>Nomina</th><th>Durata</th></tr></thead><tbody>${l.map(p => `<tr><td>${esc(p.nome)}${p.rappresentante ? ' <span class="h">· rappresentante</span>' : ''}</td><td class="mono">${cfx(p.cf)}</td><td>${esc([p.carica, ...(p.cariche || [])].filter((x, i, a) => x && a.findIndex(y => up(y) === up(x)) === i).join(', '))}</td><td class="mono">${ddmmyyyyIt(p.dataNomina) || '—'}</td><td>${esc(p.durata || '—')}</td></tr>`).join('')}</tbody></table></div>`;
+  const nCam = r.amministratori.length + r.organiControllo.length + r.unitaLocali.length + (r.oggettoSociale ? 1 : 0) + (r.durata ? 1 : 0);
+  const legato = SCHEDA && !SCHEDA.nuovo && (SCHEDA.ordId || SCHEDA.sempId || SCHEDA.forfId);
+  const reg = $('#k-regime').value;
+  const opzCont = (soc || tipo === 'PF') && !legato ? `<div class="vis-sez">Contabilità</div><label class="fld" style="max-width:520px">Dopo il salvataggio della scheda<select id="vis-crea"><option value="">Non creare l’azienda nelle contabilità</option><option value="ord"${reg === 'ordinaria' ? ' selected' : ''}>Crea l’azienda in Contabilità Ordinaria</option><option value="semp"${reg === 'semplificata' ? ' selected' : ''}>Crea l’azienda in Contabilità Semplificata</option></select></label>` : '';
+  ov.querySelector('.vis-box').innerHTML = `<h2>Dati dalla visura camerale</h2>
+    <p class="sub">${esc(r.denominazione || nomeCli(SCHEDA || {}))}${r.dataVisura ? ' · visura del ' + ddmmyyyyIt(r.dataVisura) : ''}${r.documento ? ' · documento n. ' + esc(r.documento) : ''} · letta con ${esc(r.fonte)}. Scegli i dati da riportare nella scheda: nulla viene salvato finché non premi «Salva cliente».</p>
+    ${(r.avvisi || []).map(a => `<div class="vis-av">${esc(a)}</div>`).join('')}
+    <div class="vis-sez">Anagrafica <button type="button" class="btn sm ghost" data-vis="tutti">Seleziona tutto</button><button type="button" class="btn sm ghost" data-vis="nessuno">Nessuno</button></div>
+    <div class="tw"><table class="t"><thead><tr><th></th><th>Campo</th><th>Nella scheda</th><th>Dalla visura</th></tr></thead><tbody>${righe || '<tr><td colspan="4">Nessun dato anagrafico riconosciuto.</td></tr>'}</tbody></table></div>
+    ${soc && r.soci.length ? `<div class="vis-sez"><label><input type="checkbox" id="vis-soci" checked> Soci e quote di partecipazione (${r.soci.length}): ${SOCI.length ? `sostituiscono i ${SOCI.length} soci della scheda` : 'nessun socio nella scheda'}</label></div>${tabSoci}` : ''}
+    ${nCam ? `<div class="vis-sez"><label><input type="checkbox" id="vis-cam" checked> Dati camerali: amministratori (${r.amministratori.length}), organo di controllo (${r.organiControllo.length}), unità locali (${r.unitaLocali.length}), oggetto sociale e durata</label></div>` : ''}
+    ${r.amministratori.length ? `<p class="h" style="margin:4px 0">Amministratori</p>${tabPers(r.amministratori)}` : ''}
+    ${r.organiControllo.length ? `<p class="h" style="margin:8px 0 4px">Sindaci e revisore</p>${tabPers(r.organiControllo)}` : ''}
+    ${opzCont}
+    <div class="vis-bar"><button type="button" class="btn pri" data-vis="applica">Riporta nella scheda</button><button type="button" class="btn" data-vis="chiudi">Annulla</button><span class="h">I dati letti dalla visura vanno sempre controllati.</span></div>`;
+  const box = ov.querySelector('.vis-box');
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-vis]'); if (!b) return;
+    if (b.dataset.vis === 'chiudi') { ov.remove(); return; }
+    if (b.dataset.vis === 'tutti' || b.dataset.vis === 'nessuno') { box.querySelectorAll('[data-pi]').forEach(c => c.checked = b.dataset.vis === 'tutti'); return; }
+    if (b.dataset.vis === 'applica') {
+      const sel = new Set([...box.querySelectorAll('[data-pi]:checked')].map(c => +c.dataset.pi));
+      visApplica(r, P.filter((_, i) => sel.has(i)), { soci: !!(box.querySelector('#vis-soci') || {}).checked, cam: !!(box.querySelector('#vis-cam') || {}).checked, crea: (box.querySelector('#vis-crea') || {}).value || '' });
+      ov.remove();
+    }
+  });
+  box.querySelector('[data-vis="applica"]').focus();
+}
+function visApplica(r, P, opz) {
+  const metti = (id, v) => { const el = $('#' + id); if (el) el.value = v; };
+  const pt = P.find(p => p.id === 'k-tipo'), pf = P.find(p => p.id === 'k-forma');
+  if (pt) { $('#k-tipo').value = pt.v; formeTipo(pt.v, pf ? pf.v : ''); visibilita(); }
+  if (pf) { formeTipo($('#k-tipo').value, pf.v); $('#k-forma').value = pf.v; }
+  const ord = ['k-sede-prov', 'k-sede-com'];
+  for (const p of P) { if (p.id === 'k-tipo' || p.id === 'k-forma') continue; metti(p.id, p.v); }
+  if (P.some(p => ord.includes(p.id))) { $('#k-sede-cat').value = ''; $('#k-sede-com').dispatchEvent(new Event('change', { bubbles: true })); }
+  if (P.some(p => p.id === 'k-cf')) verificaCf('k-cf', 'k-cf-h', $('#k-tipo').value === 'PF' ? 'vuoti' : false);
+  if (P.some(p => p.id === 'k-rapp-cf')) verificaCf('k-rapp-cf', 'k-rapp-h');
+  if (P.some(p => p.id === 'k-piva')) $('#k-piva').dispatchEvent(new Event('input', { bubbles: true }));
+  if (P.some(p => p.id === 'k-ateco')) { const att = $('#k-att').value; $('#k-ateco').dispatchEvent(new Event('input', { bubbles: true })); if (P.some(p => p.id === 'k-att')) $('#k-att').value = att; }
+  if (P.some(p => p.id === 'k-rea')) $('#k-rea').dispatchEvent(new Event('input', { bubbles: true }));
+  const rp = visRapp(r), cfAmm = new Set((r.amministratori || []).map(a => a.cf));
+  if (opz.soci && r.soci.length) {
+    SOCI = r.soci.map(s => ({ tipo: s.tipo, nome: s.nome, cf: s.cf, sesso: '', nascitaData: '', nascitaComune: '', nascitaProv: '', indirizzo: '', comune: '', prov: '', cap: '',
+      quota: s.percentuale != null ? socFmt(s.percentuale) : '', valore: s.valoreNominale != null ? socFmt(s.valoreNominale) : '', diritto: s.diritto, amministratore: cfAmm.has(s.cf), legale: !!(rp && rp.cf === s.cf), valoreAuto: false }));
+    SOCI.forEach((_, i) => { try { socDaCf(i); } catch (e) {} });
+    renderSoci();
+  }
+  if (opz.cam) {
+    VIS.cam = { dataVisura: r.dataVisura || '', documento: r.documento || '', fonte: r.fonte || '', letta: todayIso(), dataCostituzione: r.dataCostituzione || '', durata: r.durata || '', sistemaAmministrazione: r.sistemaAmministrazione || '',
+      oggettoSociale: r.oggettoSociale || '', formaGiuridica: r.formaGiuridica || '',
+      amministratori: (r.amministratori || []).map(a => ({ nome: a.nome, cf: a.cf, carica: a.carica || '', cariche: a.cariche || [], rappresentante: !!a.rappresentante, dataNomina: a.dataNomina || '', durata: a.durata || '' })),
+      organiControllo: (r.organiControllo || []).map(a => ({ nome: a.nome, cf: a.cf, carica: a.carica || '', dataNomina: a.dataNomina || '', durata: a.durata || '', revisore: !!a.revisore })),
+      unitaLocali: (r.unitaLocali || []).map(u => ({ ...u })) };
+    renderCamerale();
+  }
+  VIS.crea = opz.crea || null;
+  const m = $('#k-msg'); m.textContent = `Dati della visura riportati nella scheda${VIS.crea ? ' (l’azienda sarà creata in ' + (VIS.crea === 'ord' ? 'Contabilità Ordinaria' : 'Contabilità Semplificata') + ' al salvataggio)' : ''}: controllali e premi «Salva cliente».`; m.className = 'msg ok';
+  $('#cl-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* ---------- sezione "Dati camerali" della scheda ---------- */
+function visCaricaScheda(c) { VIS.cam = c && c.camerale ? JSON.parse(JSON.stringify(c.camerale)) : null; VIS.crea = null; renderCamerale(); }
+function renderCamerale() {
+  const box = $('#k-cam'); if (!box) return; visStile();
+  const c = VIS.cam;
+  if (c && c.rimosso) { box.innerHTML = `<p class="cam-vuoto">I dati camerali saranno tolti dalla scheda al salvataggio.</p>`; return; }
+  if (!c) { box.innerHTML = `<p class="cam-vuoto">Nessuna visura importata. Con «Importa da visura camerale» l’agente legge il PDF e compila anagrafica, soci, amministratori, sindaci, oggetto sociale e unità locali.</p>`; return; }
+  const tr = (l, cols, f) => l.length ? `<div class="tw"><table class="t"><thead><tr>${cols.map(x => `<th>${x}</th>`).join('')}<th></th></tr></thead><tbody>${l.map(f).join('')}</tbody></table></div>` : '<p class="cam-vuoto">Nessuno.</p>';
+  const del = (k, i) => `<td style="width:1%"><button type="button" class="btn sm ghost" data-camdel="${k}:${i}">Rimuovi</button></td>`;
+  box.innerHTML = `<p class="h" style="margin:0 0 10px">${c.dataVisura ? 'Visura del ' + ddmmyyyyIt(c.dataVisura) : 'Visura'}${c.documento ? ' · documento n. ' + esc(c.documento) : ''}${c.letta ? ' · importata il ' + ddmmyyyyIt(c.letta) : ''}${c.fonte ? ' · ' + esc(c.fonte) : ''}</p>
+    <div class="cam-grid">
+      <label class="fld">Data dell’atto di costituzione<input type="date" data-ck="dataCostituzione" value="${esc(c.dataCostituzione || '')}"></label>
+      <label class="fld">Durata della società (termine)<input type="date" data-ck="durata" value="${esc(c.durata || '')}"></label>
+      <label class="fld">Sistema di amministrazione<input data-ck="sistemaAmministrazione" value="${esc(c.sistemaAmministrazione || '')}"></label>
+    </div>
+    <label class="fld">Oggetto sociale<textarea data-ck="oggettoSociale" rows="4">${esc(c.oggettoSociale || '')}</textarea></label>
+    <div class="cam-tab"><h3>Amministratori e cariche</h3>${tr(c.amministratori || [], ['Nome', 'Codice fiscale', 'Cariche', 'Nomina', 'Durata in carica'], (a, i) => `<tr><td>${esc(a.nome)}${a.rappresentante ? ' <span class="h">· rappresentante</span>' : ''}</td><td class="mono">${esc(a.cf)}</td><td>${esc([a.carica, ...(a.cariche || [])].filter((x, j, l) => x && l.findIndex(y => up(y) === up(x)) === j).join(', '))}</td><td class="mono">${ddmmyyyyIt(a.dataNomina)}</td><td>${esc(a.durata)}</td>${del('amministratori', i)}</tr>`)}</div>
+    <div class="cam-tab"><h3>Sindaci e revisore</h3>${tr(c.organiControllo || [], ['Nome', 'Codice fiscale', 'Carica', 'Nomina', 'Durata in carica'], (a, i) => `<tr><td>${esc(a.nome)}</td><td class="mono">${esc(a.cf)}</td><td>${esc(a.carica)}</td><td class="mono">${ddmmyyyyIt(a.dataNomina)}</td><td>${esc(a.durata)}</td>${del('organiControllo', i)}</tr>`)}</div>
+    <div class="cam-tab"><h3>Sedi secondarie e unità locali</h3>${tr(c.unitaLocali || [], ['N.', 'Tipo', 'Indirizzo', 'Apertura', 'ATECO e attività'], (u, i) => `<tr><td class="mono">${esc(u.numero)}</td><td>${esc(u.tipo)}</td><td>${esc([u.indirizzo, [u.cap, u.comune].filter(Boolean).join(' ') + (u.prov ? ' (' + u.prov + ')' : '')].filter(x => x.trim()).join(', '))}</td><td class="mono">${ddmmyyyyIt(u.dataApertura)}</td><td>${esc([u.ateco, u.attivita].filter(Boolean).join(' · '))}</td>${del('unitaLocali', i)}</tr>`)}</div>
+    <div class="row" style="margin-top:10px"><button type="button" class="btn sm ghost" data-camdel="tutto">Togli i dati camerali dalla scheda</button></div>`;
+}
+
+/* quadro RO delle nuove dichiarazioni SP e SC: amministratori, sindaci e soci dall'anagrafica */
+function visDataRO(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d.slice(8, 10) + d.slice(5, 7) + d.slice(0, 4) : ''; }
+function visRO(app, c, Q) {
+  const cam = c.camerale || {}, soci = (c.soci || []), cfSoci = new Set(soci.map(s => up(s.cf))), firm = up(c.rappCf);
+  const pers = [];
+  for (const a of cam.amministratori || []) { const cf = up(a.cf); if (RE_CF.test(cf) && cf !== firm) pers.push({ ...a, cf, q: cfSoci.has(cf) ? 'A' : 'B' }); }
+  if (app === 'sc') for (const s of cam.organiControllo || []) { const cf = up(s.cf); if (RE_CF.test(cf) && !/supplente/i.test(s.carica || '') && !pers.some(p => p.cf === cf)) pers.push({ ...s, cf, q: 'C' }); }
+  const mod = m => { Q.RO = Q.RO || [{}]; while (Q.RO.length <= m) Q.RO.push({}); return Q.RO[m]; };
+  const righe = app === 'sc' ? 13 : 9;
+  pers.forEach((p, i) => {
+    const M = mod(Math.floor(i / righe)), r = 'RO' + String(i % righe + 1).padStart(3, '0'), d = decodCf(p.cf) || {};
+    M[r + '001'] = p.cf;
+    if (app === 'sc') { const [cg, nm] = visDividi(p.nome, p.cf); M[r + 'A02'] = cg; M[r + 'B02'] = nm; } else M[r + '002'] = p.nome;
+    if (d.data) M[r + '003'] = visDataRO(d.data); if (d.sesso) M[r + '004'] = d.sesso; if (d.comune) M[r + '005'] = d.comune; if (d.prov) M[r + '006'] = d.prov;
+    if (app === 'sc') M[r + '007'] = p.q;
+    if (p.dataNomina) M[r + '009'] = visDataRO(p.dataNomina);
+  });
+  if (app === 'sp') {
+    const ls = soci.filter(s => s.cf && (typeof socContaQuota !== 'function' || socContaQuota(s)));
+    ls.forEach((s, i) => {
+      const M = mod(Math.floor(i / 8)), r = 'RO' + String(10 + i % 8).padStart(3, '0'), cf = up(s.cf), d = RE_CF.test(cf) ? (decodCf(cf) || {}) : {};
+      M[r + '001'] = cf; M[r + '002'] = up(s.nome);
+      if (d.sesso || s.sesso) M[r + '003'] = s.sesso || d.sesso; if (s.nascitaComune || d.comune) M[r + '004'] = up(s.nascitaComune || d.comune); if (s.nascitaProv || d.prov) M[r + '005'] = up(s.nascitaProv || d.prov);
+      if (s.nascitaData || d.data) M[r + '006'] = visDataRO(s.nascitaData || d.data);
+      if (s.quota !== '' && s.quota != null) M[r + '008'] = String(socNum(s.quota)).replace('.', ',');
+    });
+  }
+  return Q;
+}
+
+/* collegamenti dell'interfaccia */
+(function () {
+  const f = $('#vis-file'); if (!f) return;
+  f.addEventListener('change', e => { const x = e.target.files && e.target.files[0]; if (x) visElabora(x); });
+  $('#vis-nuovo').addEventListener('click', () => visAvvia(true));
+  $('#vis-scheda').addEventListener('click', () => visAvvia(false));
+  const box = $('#k-cam');
+  box.addEventListener('input', e => { const k = e.target.dataset.ck; if (k && VIS.cam) VIS.cam[k] = e.target.value; });
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-camdel]'); if (!b || !VIS.cam) return;
+    if (b.dataset.camdel === 'tutto') { if (!b.dataset.conf) { b.dataset.conf = '1'; b.textContent = 'Conferma: togli i dati camerali (al salvataggio)'; return; } VIS.cam = { rimosso: true }; renderCamerale(); return; }
+    const [k, i] = b.dataset.camdel.split(':'); (VIS.cam[k] || []).splice(+i, 1); renderCamerale();
+  });
+  /* trascina il PDF sulla scheda */
+  const sch = $('#cl-scheda');
+  sch.addEventListener('dragover', e => { if ([...(e.dataTransfer.items || [])].some(i => i.type === 'application/pdf')) e.preventDefault(); });
+  sch.addEventListener('drop', e => { const x = [...(e.dataTransfer.files || [])].find(f => /\.pdf$/i.test(f.name)); if (x) { e.preventDefault(); VIS.nuovo = false; visElabora(x); } });
+  renderCamerale();
+})();
+
 })();
 
 </script>
@@ -2620,5 +3159,140 @@ html.stampa-pdf .solo-stampa.st-attiva{display:block!important;position:absolute
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pulsanti); else pulsanti();
 })();
 
+</script>
+<script>
+/* ======================= AGENTE AI DEL PORTALE (proxy claude-proxy dello Studio) ======================= */
+window.ClaudeAPI = window.ClaudeAPI || (function () {
+  "use strict";
+  const KEY = "sandalia-api-claude-v1";
+  const FUNZIONE = "Claude-proxy"; // nome con cui la funzione è pubblicata su Supabase (maiuscole e minuscole contano)
+  const MODELLI = [
+    ["claude-sonnet-5-5", "Claude Sonnet 5.5 · consigliato (qualità e costo equilibrati)"],
+    ["claude-haiku-5-5", "Claude Haiku 5.5 · più veloce ed economico"],
+    ["claude-opus-5-5", "Claude Opus 5.5 · massima precisione, costo più alto"]
+  ];
+  const VERSIONI = ["2023-06-01", "2026-10-21"];
+  const MODULO = (() => { try { return (location.pathname.split("/").pop() || "").replace(/\.html?$/i, "") || "portale"; } catch (e) { return "portale"; } })();
+  const leggi = () => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { return {}; } };
+  const scrivi = o => { try { localStorage.setItem(KEY, JSON.stringify(o)); return true; } catch (e) { return false; } };
+  const conf = () => { const c = leggi(); return { model: c.model || MODELLI[0][0], ver: c.ver || VERSIONI[0] }; };
+
+  /* la vecchia chiave salvata nel browser non serve più: si cancella */
+  (function () { const o = leggi(); if (o.key) { delete o.key; scrivi(o); } })();
+
+  /* collegamento al cloud del portale (finestra principale o pagina stessa) */
+  function cloud() {
+    const fonti = [];
+    try { if (window.PORTALE_HOST) fonti.push(window.PORTALE_HOST); } catch (e) {}
+    try { if (window.parent && window.parent !== window) fonti.push(window.parent); } catch (e) {}
+    fonti.push(window);
+    for (const w of fonti) { try { if (w.SANDALIA_CLOUD) return w.SANDALIA_CLOUD; } catch (e) {} }
+    return null;
+  }
+  const attivo = () => { const c = cloud(); try { return !!(c && c.token && c.stato() === "cloud" && c.conf().url && c.conf().key); } catch (e) { return false; } };
+
+  const b64 = blob => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => ko(r.error); r.readAsDataURL(blob); });
+  async function contenuto(testo, images, documents) {
+    const parti = [];
+    for (const d of documents || []) parti.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: await b64(d) } });
+    for (const im of images || []) {
+      const t = /^image\/(png|jpeg|gif|webp)$/.test(im.type) ? im.type : "image/png";
+      parti.push({ type: "image", source: { type: "base64", media_type: t, data: await b64(im) } });
+    }
+    parti.push({ type: "text", text: String(testo) });
+    return parti;
+  }
+  function errore(stato, corpo) {
+    const m = (corpo && corpo.error && corpo.error.message) || "";
+    const proxy = !!(corpo && corpo.error && corpo.error.type === "proxy_error");
+    const e = new Error(
+      stato === 401 && proxy ? "Sessione del cloud scaduta: accedi di nuovo all'archivio dello Studio dal portale." :
+      stato === 403 && proxy ? `Agente non disponibile per questo utente: ${m || "accesso negato"}.` :
+      stato === 404 ? "Il proxy dell'agente non è ancora pubblicato nel progetto Supabase (funzione «claude-proxy»)." :
+      stato === 500 && proxy ? `Proxy non configurato: ${m}` :
+      stato === 401 ? "La chiave API del proxy non è valida o è stata revocata: aggiornala nei secrets di Supabase." :
+      stato === 403 ? "La chiave del proxy non ha accesso a questo modello o al workspace." :
+      stato === 429 ? "Limite di richieste o di spesa raggiunto: riprova tra poco o alza il limite nella Console." :
+      stato === 529 || stato === 503 ? "Servizio momentaneamente sovraccarico: riprova tra qualche istante." :
+      stato === 413 ? "Allegati troppo grandi per una sola richiesta: riduci il numero o la dimensione delle immagini." :
+      stato === 400 && /credit|balance/i.test(m) ? "Credito API esaurito: ricarica dalla pagina Billing della Console." :
+      `Errore dell'agente (${stato})${m ? ": " + m : ""}`);
+    e.code = stato === 401 || stato === 403 ? "not_granted" : stato === 429 ? "rate_limited" : "api_error"; e.status = stato; e.apiMessage = m;
+    return e;
+  }
+  async function chiama(input, opts = {}, maxTokens = 8192) {
+    const cl = cloud();
+    if (!attivo()) { const e = new Error("Agente non collegato: accedi al cloud dello Studio dal portale."); e.code = "not_granted"; throw e; }
+    let messages;
+    if (Array.isArray(input)) { messages = []; for (let i = 0; i < input.length; i++) { const m = input[i], ultimo = i === input.length - 1; messages.push({ role: m.role, content: ultimo && m.role === "user" ? await contenuto(m.content, opts.images, opts.documents) : String(m.content) }); } }
+    else messages = [{ role: "user", content: await contenuto(input, opts.images, opts.documents) }];
+    const c = conf(), body = JSON.stringify({ model: c.model, max_tokens: maxTokens, messages, modulo: MODULO });
+    let ver = c.ver, rinnovata = false;
+    for (let tent = 0; tent < 4; tent++) {
+      const sb = cl.conf(); let r;
+      try {
+        r = await fetch(`${sb.url}/functions/v1/${FUNZIONE}`, { method: "POST", signal: opts.signal,
+          headers: { "content-type": "application/json", "apikey": sb.key, "authorization": `Bearer ${await cl.token(rinnovata)}`, "anthropic-version": ver }, body });
+      } catch (e) { if (e && e.name === "AbortError") throw e; const er = new Error("Connessione al proxy non riuscita: controlla la rete e che la funzione «claude-proxy» sia pubblicata."); er.code = "network"; throw er; }
+      let j = null; try { j = await r.json(); } catch (e) {}
+      if (r.ok) {
+        const text = ((j && j.content) || []).filter(p => p.type === "text").map(p => p.text).join("");
+        if (opts.onText) try { opts.onText({ text, delta: text }); } catch (e) {}
+        return { text, truncated: j.stop_reason === "max_tokens", usage: j.usage, model: j.model };
+      }
+      const proxy = !!(j && j.error && j.error.type === "proxy_error");
+      if (r.status === 401 && proxy && !rinnovata) { rinnovata = true; continue; }
+      if (r.status === 400 && !proxy && /anthropic-version|version/i.test((j && j.error && j.error.message) || "") && ver !== VERSIONI[1]) { ver = VERSIONI[1]; const cc = leggi(); cc.ver = ver; scrivi(cc); continue; }
+      if ((r.status === 529 || r.status === 503) && tent < 3) { await new Promise(ok => setTimeout(ok, 1500 * (tent + 1))); continue; }
+      throw errore(r.status, j);
+    }
+    throw errore(529, null);
+  }
+  function estraiJson(t) {
+    let s = String(t || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+    try { return JSON.parse(s); } catch (e) {}
+    const a = s.search(/[\[{]/); if (a < 0) throw new Error("Risposta dell'agente senza dati JSON");
+    const ch = s[a], chiusa = ch === "{" ? "}" : "]", b = s.lastIndexOf(chiusa);
+    return JSON.parse(s.slice(a, b + 1));
+  }
+  function sample() {
+    if (!attivo()) return null;
+    const fn = (input, opts) => chiama(input, opts || {});
+    fn.json = async (input, opts) => { const istr = "\n\nRispondi esclusivamente con JSON valido, senza testo prima o dopo e senza blocchi di codice."; const inp = Array.isArray(input) ? input.map((m, i) => i === input.length - 1 ? { ...m, content: m.content + istr } : m) : String(input) + istr; return estraiJson((await chiama(inp, opts || {})).text); };
+    fn.limits = async () => ({ images: { maxCount: 20, maxBytes: 5 * 1024 * 1024 } });
+    fn.viaApi = true;
+    return fn;
+  }
+  async function prova() { const t0 = Date.now(); const r = await chiama("Rispondi soltanto con la parola OK.", {}, 16); return { ok: /ok/i.test(r.text), ms: Date.now() - t0, model: r.model }; }
+
+  /* pannello delle impostazioni, costruito con le classi già presenti nell'app */
+  function pannello(el, dentroClaude, onChange) {
+    const c = conf(), on = attivo(), esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    el.innerHTML = `<div class="row"><h2>Agente AI · collegamento tramite il proxy dello Studio</h2><span class="spacer"></span><span class="chip ${dentroClaude || on ? "ok" : ""}">${dentroClaude ? "Attivo tramite Claude" : on ? "Attivo tramite il proxy" : "Non collegato"}</span></div>
+      <p class="hint">${dentroClaude ? "Questa pagina è aperta dentro Claude: l'agente usa già l'abbonamento Claude." : on ? "L'agente passa dal proxy del progetto Supabase dello Studio: la chiave API di Anthropic è custodita sul server e non è salvata su questo computer." : "Per usare l'agente accedi all'archivio nel cloud dello Studio dalla Scrivania del portale: l'agente passa dal proxy del progetto Supabase, dove è custodita la chiave API."}</p>
+      <div class="formgrid">
+        <label class="fld" for="api-model">Modello<select id="api-model">${MODELLI.map(([v, t]) => `<option value="${v}"${v === c.model ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+      </div>
+      <div class="row"><button type="button" class="btn small pri" id="api-salva">Salva</button><button type="button" class="btn small" id="api-prova"${on ? "" : " disabled"}>Prova la connessione</button><span class="hint" id="api-msg" role="status"></span></div>
+      <p class="note">I consumi sono registrati per operatore e per modulo nella tabella claude_log del progetto Supabase. Il limite di spesa mensile si imposta nella Console Anthropic (platform.claude.com → Limits).</p>`;
+    const msg = el.querySelector("#api-msg");
+    el.querySelector("#api-salva").addEventListener("click", () => {
+      const o = leggi(); o.model = el.querySelector("#api-model").value;
+      if (!scrivi(o)) { msg.textContent = "Il browser non consente di salvare la scelta (navigazione privata?)."; return; }
+      pannello(el, dentroClaude, onChange); el.querySelector("#api-msg").textContent = "Modello aggiornato.";
+      if (onChange) onChange();
+    });
+    el.querySelector("#api-prova").addEventListener("click", async () => {
+      msg.textContent = "Verifica in corso…";
+      try { const r = await prova(); msg.textContent = r.ok ? `Collegamento riuscito con ${r.model} in ${(r.ms / 1000).toFixed(1)} s.` : "Il proxy ha risposto in modo inatteso."; }
+      catch (e) { msg.textContent = e.message || String(e); }
+    });
+  }
+  return { sample, attivo, pannello, prova, MODELLI };
+})();
+
+/* ======================= VISURA CAMERALE: lettore locale =======================
+   Legge il testo di una visura InfoCamere (ordinaria o storica) estratto dal PDF e
+   restituisce i dati dell'impresa nello stesso schema usato dall'agente AI. */
 </script>
 </body></html>
