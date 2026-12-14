@@ -2452,7 +2452,23 @@ async function visTesto(file) {
     righe.sort((a, b) => b.y - a.y);
     pagine.push(righe.map(r => r.t.sort((a, b) => a.x - b.x).map(t => t.s).join(' ').replace(/\s+/g, ' ').trim()).join('\n'));
   }
-  return { testo: pagine.join('\n\n'), pagine: pdf.numPages };
+  return { testo: pagine.join('\n\n'), pagine: pdf.numPages, pdf };
+}
+async function visImmagini(pdf, max) {
+  const out = [];
+  for (let i = 1; i <= Math.min(pdf.numPages, max); i++) {
+    const p = await pdf.getPage(i), vp = p.getViewport({ scale: 1.6 }), cv = document.createElement('canvas');
+    cv.width = vp.width; cv.height = vp.height; await p.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    out.push(await new Promise(r => cv.toBlob(r, 'image/png')));
+  }
+  return out;
+}
+/* agente disponibile: proxy dello Studio (legge il PDF come documento) oppure Claude, se il portale è aperto dentro Claude */
+async function visFonteAgente() {
+  const api = window.ClaudeAPI;
+  if (api && api.attivo && api.attivo()) { const s = api.sample(); if (s) return { s, pdf: true, nome: 'agente AI dello Studio' }; }
+  try { const s = CL && CL.use ? await CL.use('sample') : null; if (s) { let img = false; try { const l = s.limits ? await s.limits() : null; img = !!(l && l.images); } catch (e) {} return { s, pdf: false, img, nome: 'agente AI di Claude' }; } } catch (e) {}
+  return null;
 }
 
 const VIS_SCHEMA = `{"denominazione":"","formaGiuridica":"","tipoImpresa":"SC|SP|PF|ENC","cf":"","piva":"","pec":"","rea":"SS-123456","cciaa":"","dataIscrizione":"AAAA-MM-GG","dataCostituzione":"","dataInizio":"","durata":"data termine della società","stato":"attiva|inattiva|liquidazione|cessata","dataLiquidazione":"",
@@ -2463,17 +2479,23 @@ const VIS_SCHEMA = `{"denominazione":"","formaGiuridica":"","tipoImpresa":"SC|SP
 "organiControllo":[{"nome":"","cf":"","carica":"","dataNomina":"","durata":"","revisore":true}],
 "unitaLocali":[{"numero":"","tipo":"","indirizzo":"","comune":"","prov":"","cap":"","dataApertura":"","ateco":"","attivita":""}],
 "dataVisura":"","documento":""}`;
-async function visAgente(file, testo, pagine) {
-  const api = window.ClaudeAPI, s = api && api.sample && api.sample(); if (!s) return null;
+async function visAgente(file, testo, pagine, fonte, pdf) {
+  const s = fonte && fonte.s; if (!s) return null;
   const istr = `Sei l'assistente di uno studio commercialista italiano. Ti fornisco una visura camerale del Registro delle Imprese (InfoCamere). Estrai i dati dell'impresa e rispondi SOLO con un oggetto JSON con questa struttura:\n${VIS_SCHEMA}\n
 Regole: date nel formato AAAA-MM-GG; importi come numeri (10000.5); nomi e denominazioni in maiuscolo come nella visura, persone come "COGNOME NOME"; codici fiscali senza spazi; sede.indirizzo senza comune, provincia e CAP.
 Indica solo le persone e le cariche in carica alla data della visura, non quelle cessate o riportate nella storia delle modifiche. "rappresentante" è true per chi ha la rappresentanza dell'impresa.
 Per i soci usa l'ultimo elenco depositato; se la percentuale non è indicata calcolala dal valore nominale sul capitale sociale. Per l'impresa individuale compila "titolare" e lascia vuoti soci e amministratori.
 In organiControllo metti sindaci effettivi e supplenti, revisore unico o società di revisione. Usa null per i dati assenti e non inventare nulla.`;
-  if (pagine && pagine <= 60 && file.size < 15e6) return s.json(istr, { documents: [file] });
-  if (testo.replace(/\s/g, '').length > 500) return s.json(istr + '\n\nTesto della visura (estratto dal PDF):\n' + testo.slice(0, 160000));
-  if (file.size < 15e6) return s.json(istr, { documents: [file] });
-  throw new Error('La visura è troppo grande per l’agente: usa la visura ordinaria anziché il fascicolo storico.');
+  const conTesto = testo.replace(/\s/g, '').length > 500;
+  if (fonte.pdf) {
+    if (pagine && pagine <= 60 && file.size < 15e6) return s.json(istr, { documents: [file] });
+    if (conTesto) return s.json(istr + '\n\nTesto della visura (estratto dal PDF):\n' + testo.slice(0, 160000));
+    if (file.size < 15e6) return s.json(istr, { documents: [file] });
+    throw new Error('La visura è troppo grande per l’agente: usa la visura ordinaria anziché il fascicolo storico.');
+  }
+  if (conTesto) return s.json(istr + '\n\nTesto della visura (estratto dal PDF):\n' + testo.slice(0, 120000));
+  if (fonte.img && pdf) return s.json(istr + '\n\nLa visura è allegata come immagini delle pagine.', { images: await visImmagini(pdf, 8) });
+  throw new Error('Il PDF non contiene testo (scansione) e in questa vista l’agente non può leggere immagini.');
 }
 
 /* ---------- normalizzazione e confronto dei risultati ---------- */
@@ -2565,13 +2587,13 @@ function visAvvia(nuovo) { VIS.nuovo = !!nuovo; const f = $('#vis-file'); f.valu
 async function visElabora(file) {
   if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { toast('Scegli il PDF della visura camerale.'); return; }
   const ov = visFinestra(''); ov.dataset.blocca = '1'; visAttesa(ov, 'Lettura del PDF della visura…');
-  let testo = '', pagine = 0, loc = null, ai = null, errAi = '', errPdf = '';
-  try { const t = await visTesto(file); testo = t.testo; pagine = t.pagine; } catch (e) { errPdf = e.message || String(e); }
+  let testo = '', pagine = 0, pdfDoc = null, loc = null, ai = null, errAi = '', errPdf = '';
+  try { const t = await visTesto(file); testo = t.testo; pagine = t.pagine; pdfDoc = t.pdf; } catch (e) { errPdf = e.message || String(e); }
   if (testo.replace(/\s/g, '').length > 300) { try { loc = visNorm(VisuraLocale.leggi(testo)); } catch (e) { console.warn('lettore locale', e); } }
-  const api = window.ClaudeAPI, conAgente = !!(api && api.attivo && api.attivo());
+  const fonte = await visFonteAgente(), conAgente = !!fonte;
   if (conAgente) {
     visAttesa(ov, 'L’agente AI sta leggendo la visura: di solito bastano 20-40 secondi…');
-    try { ai = visNorm(await visAgente(file, testo, pagine)); } catch (e) { errAi = e.message || String(e); }
+    try { ai = visNorm(await visAgente(file, testo, pagine, fonte, pdfDoc)); } catch (e) { errAi = e.message || String(e); }
   }
   const r = visUnisci(ai, loc);
   delete ov.dataset.blocca;
@@ -2581,7 +2603,7 @@ async function visElabora(file) {
     ov.querySelector('[data-vis="chiudi"]').onclick = () => ov.remove();
     return;
   }
-  r.fonte = ai && loc ? 'agente AI, con verifica del lettore locale' : ai ? 'agente AI' : 'lettore locale (agente AI non collegato)';
+  r.fonte = ai && loc ? fonte.nome + ', con verifica del lettore locale' : ai ? fonte.nome : conAgente ? 'lettore locale' : 'lettore locale (agente AI non collegato)';
   if (errAi) r.avvisi.unshift('Agente AI non riuscito: ' + errAi + ' I dati sono quelli del lettore locale.');
   if (!conAgente) r.avvisi.unshift('Agente AI non collegato: i dati sono stati letti con il lettore locale. Per la lettura completa (anche delle visure scansionate) accedi all’archivio nel cloud dello Studio.');
   if (VIS.nuovo) {
