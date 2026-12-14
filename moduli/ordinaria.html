@@ -373,6 +373,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
         <label class="fld" for="pn-cerca">Cerca<input id="pn-cerca" placeholder="Numero, controparte, conto"></label>
         <button class="btn small pri" id="btn-nuova">Nuova registrazione</button>
         <button class="btn small" id="btn-csv-pn">Esporta prima nota (CSV)</button>
+        <button class="btn small" id="btn-date-reg" title="Fatture emesse e corrispettivi alla data del documento, fatture ricevute all'ultimo giorno del mese del documento">Riallinea le date di registrazione</button>
       </div>
       <div id="pn-editor"></div>
       <div class="bulk-bar" id="bulk-pn" hidden>
@@ -1572,7 +1573,7 @@ function propostaFattura(info, fonte, file) {
   const esistente = trovaAnag(tipoAn, info.controparte);
   let causale = emessa ? (nc ? "NE" : "FE") : (nc ? "NR" : "FR");
   const reg = {
-    id: uid(), causale, dataReg: info.data, dataDoc: info.data, numDoc: info.numero, descr: `${CAUSALI[causale]} n. ${info.numero}`,
+    id: uid(), causale, dataReg: dataRegDoc(causale, info.data, S.anno) || info.data, dataDoc: info.data, numDoc: info.numero, descr: `${CAUSALI[causale]} n. ${info.numero}`,
     anagId: esistente?.id || null, anagNome: info.controparte.nome, anagPiva: info.controparte.piva || info.controparte.cf || "",
     righe: [], iva: [], fonte, file
   };
@@ -2501,6 +2502,8 @@ function collegaEditor(box, reg, onChange) {
     if (disegno || !el.isConnected) return;
     if (el.dataset.h) {
       reg[el.dataset.h] = el.value; if (el.dataset.h === "dataReg" && !reg.dataDoc) reg.dataDoc = el.value;
+      /* fatture emesse e corrispettivi alla data del documento, fatture ricevute a fine mese */
+      if (el.dataset.h === "dataDoc" || el.dataset.h === "causale") { const dr = dataRegDoc(reg.causale, reg.dataDoc, ISO(reg.dataReg) ? reg.dataReg.slice(0, 4) : S.anno); if (dr && dr !== reg.dataReg) { reg.dataReg = dr; if (el.dataset.h === "dataDoc") return ridisegna(); } }
       if (el.dataset.h === "causale") { proponiFuoriIva(reg).then(() => ridisegna()); return; }
       return onChange && onChange();
     }
@@ -4401,6 +4404,17 @@ function addGiorni(iso, n) { const d = new Date(iso + "T12:00:00"); d.setDate(d.
 function giorniTra(a, b) { return Math.round((Date.parse(b + "T12:00:00") - Date.parse(a + "T12:00:00")) / 86400000); }
 function lavorativo(iso) { const d = new Date(iso + "T12:00:00"); const g = d.getDay(); if (g === 6) d.setDate(d.getDate() + 2); else if (g === 0) d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); }
 const fineMese = (y, m) => `${y}-${String(m).padStart(2, "0")}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
+/* data di registrazione dei documenti: fatture e note di credito emesse e corrispettivi alla data del documento,
+   fatture e note di credito ricevute all'ultimo giorno del mese del documento. annoReg è l'esercizio della registrazione:
+   una ricevuta dell'anno precedente si registra il 31 gennaio; un'emessa che cadrebbe in un altro esercizio resta com'è ("") */
+const CAUS_DATA_DOC = new Set(["FE", "NE", "CO"]), CAUS_FINE_MESE = new Set(["FR", "NR"]);
+function dataRegDoc(causale, dataDoc, annoReg) {
+  if (!ISO(dataDoc) || !(CAUS_DATA_DOC.has(causale) || CAUS_FINE_MESE.has(causale))) return "";
+  let d = CAUS_FINE_MESE.has(causale) ? fineMese(Number(dataDoc.slice(0, 4)), Number(dataDoc.slice(5, 7))) : dataDoc;
+  if (annoReg && Number(d.slice(0, 4)) !== Number(annoReg)) { if (CAUS_FINE_MESE.has(causale) && Number(d.slice(0, 4)) < Number(annoReg)) d = `${annoReg}-01-31`; else return ""; }
+  return d;
+}
+
 const dmy2iso = s => { const m = String(s || "").match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
 /* conti di banca, posta e cassa: quelli della scheda Azienda, quelli aggiunti nel piano dei conti dell'azienda (19.01…19.05)
    e quelli già movimentati nell'esercizio; poi il conto generico e la cassa */
@@ -6183,7 +6197,7 @@ async function bluImporta() {
       const cli = R.righe.filter(x => tipi.has(x.cod)).map(x => ({ cod: x.cod, tipo: tipi.get(x.cod), dare: x.dare, avere: x.avere }));
       const causale = bluCausale(R, cli, R.desc), m = R.desc.match(/\bN\.?\s+(.+?)\s+DEL\s+(\d{2}\/\d{2}\/\d{4})/i);
       const codici = [...new Set(cli.map(x => x.cod))], an = codici.length === 1 ? anag.get(codici[0]) : null;
-      const reg = nuovaReg({ id: uid(), causale, dataReg: R.data, dataDoc: m ? bluSerial(m[2]) : R.data, numDoc: m ? m[1] : "", descr: R.daVerificare ? `${R.desc} – da verificare: importi in dare ricostruiti` : R.desc, righe, chiave: `BLU|${rid}|${R.n}`, numBlustring: R.n, ...(R.daVerificare ? { daVerificare: true } : {}) });
+      const dDoc = m ? bluSerial(m[2]) : R.data, reg = nuovaReg({ id: uid(), causale, dataReg: dataRegDoc(causale, dDoc, R.data.slice(0, 4)) || R.data, dataDoc: dDoc, numDoc: m ? m[1] : "", descr: R.daVerificare ? `${R.desc} – da verificare: importi in dare ricostruiti` : R.desc, righe, chiave: `BLU|${rid}|${R.n}`, numBlustring: R.n, ...(R.daVerificare ? { daVerificare: true } : {}) });
       if (an) { reg.anagId = an.id; reg.anagNome = an.denominazione; }
       if (an && ["FE", "FR", "NE", "NR"].includes(causale)) {
         const t = tipi.get(codici[0]), tot = r2(cli.reduce((s, x) => s + (t === "C" ? x.dare - x.avere : x.avere - x.dare), 0));
@@ -7103,7 +7117,7 @@ async function prfImporta() {
       const righe = SEMPL ? tutteRighe.filter(x => isEco(x.conto)) : tutteRighe;
       const ans = [...new Set(R.righe.map(anDi).filter(Boolean))], an = ans.length === 1 ? ans[0] : null;
       const descr = R.tdoc ? `${R.tdoc} ${R.ref ? R.ref.replace(/^\S+\s*/, "") : ""}`.trim() : (R.righe.find(x => x.an)?.desc || R.righe[0]?.desc || "Prima nota");
-      const reg = nuovaReg({ id: uid(), causale, dataReg: R.data, dataDoc: rif.data || R.data, numDoc: rif.num || "", descr: `${descr}${an ? ` · ${an.denominazione}` : ""}`, righe, chiave, numProfis: R.num, causaleProfis: R.caus });
+      const reg = nuovaReg({ id: uid(), causale, dataReg: dataRegDoc(causale, rif.data || R.data, R.data.slice(0, 4)) || R.data, dataDoc: rif.data || R.data, numDoc: rif.num || "", descr: `${descr}${an ? ` · ${an.denominazione}` : ""}`, righe, chiave, numProfis: R.num, causaleProfis: R.caus });
       if (an) { reg.anagId = an.id; reg.anagNome = an.denominazione; }
       if (SEMPL) reg.soloCE = true;
       if (["CF", "RF"].includes(causale) && !reg.numDoc) reg.numDoc = R.num;
@@ -7668,7 +7682,8 @@ async function briImporta() {
         continue;
       }
       const C = d.causale, ven = ["FE", "NE"].includes(C), nc = ["NE", "NR"].includes(C), sg = nc ? -1 : 1;
-      const reg = { id: uid(), causale: C, dataReg: d.reg, dataDoc: d.data || d.reg, numDoc: d.numero || "", righe: [], iva: [], abbinamenti: [], fonte: "blustring", file: d.file, ripresaId: rid, aziendaId: S.aziendaId, anno, creato: adesso, trim: trimDi(d.reg), mese: Number(d.reg.slice(5, 7)) };
+      const dreg = dataRegDoc(C, d.data || d.reg, d.reg.slice(0, 4)) || d.reg;
+      const reg = { id: uid(), causale: C, dataReg: dreg, dataDoc: d.data || d.reg, numDoc: d.numero || "", righe: [], iva: [], abbinamenti: [], fonte: "blustring", file: d.file, ripresaId: rid, aziendaId: S.aziendaId, anno, creato: adesso, trim: trimDi(dreg), mese: Number(dreg.slice(5, 7)) };
       if (C === "CO") {
         reg.descr = "Corrispettivi giornalieri (registri IVA di Blustring)";
         aggiungiRiga(reg.righe, K.cassa, d.tDare, d.tAvere);
@@ -8022,6 +8037,31 @@ $("#bq-nessuna").addEventListener("click", () => { S.selCoda.clear(); renderCoda
 
 ["#pn-mese", "#pn-causale"].forEach(s => $(s).addEventListener("change", renderPN));
 $("#pn-cerca").addEventListener("input", renderPN);
+$("#btn-date-reg").addEventListener("click", async e => {
+  const b = e.currentTarget, az = aziendaCorrente(); if (!az) return;
+  const cambi = []; let fuori = 0;
+  for (const r of S.regs) {
+    if (!ISO(r.dataReg)) continue;
+    const d = dataRegDoc(r.causale, r.dataDoc, r.dataReg.slice(0, 4));
+    if (!d) { if ((CAUS_DATA_DOC.has(r.causale) || CAUS_FINE_MESE.has(r.causale)) && ISO(r.dataDoc) && r.dataDoc.slice(0, 4) !== r.dataReg.slice(0, 4)) fuori++; continue; }
+    if (d !== r.dataReg) cambi.push([r, d]);
+  }
+  const nota = fuori ? ` ${plur(fuori, "documento datato in un altro esercizio resta", "documenti datati in un altro esercizio restano")} alla data attuale.` : "";
+  if (!cambi.length) { pnMsg("Date di registrazione già allineate: fatture emesse e corrispettivi alla data del documento, fatture ricevute a fine mese." + nota); return; }
+  const per = cambi.filter(([r, d]) => periodoDi(az, r.dataReg) !== periodoDi(az, d));
+  if (!doppio(b)) { pnMsg(`${plur(cambi.length, "registrazione da riallineare", "registrazioni da riallineare")}${per.length ? `, di cui ${per.length === 1 ? "una cambia" : per.length + " cambiano"} periodo di liquidazione IVA` : ""}. Premi di nuovo per confermare.${nota}`); return; }
+  b.disabled = true; let n = 0;
+  const mesi = [...new Set(per.flatMap(([r, d]) => [periodoDi(az, r.dataReg), periodoDi(az, d)]))].sort((x, y) => x - y).map(p => nomePeriodo(az, p).toLowerCase());
+  try {
+    for (const [r, d] of cambi) {
+      const o = { ...r, dataReg: d, anno: Number(d.slice(0, 4)), trim: trimDi(d), mese: Number(d.slice(5, 7)) };
+      await store.put("registrazioni", o); Object.assign(r, o); n++;
+    }
+    pnMsg(`${plur(n, "registrazione riallineata", "registrazioni riallineate")}.${per.length ? ` Ricalcola le liquidazioni IVA di ${mesi.join(", ")}: ${per.length === 1 ? "un documento è passato" : per.length + " documenti sono passati"} a un altro periodo.` : ""}${nota}`);
+    log("Prima nota", `Date di registrazione riallineate: ${n}`, "ok");
+  } catch (er) { pnMsg(`Riallineamento interrotto dopo ${n} registrazioni: riprova.`); }
+  b.disabled = false; renderPN();
+});
 $("#btn-nuova").addEventListener("click", () => {
   if (!aziendaCorrente()) return;
   apriEditorPN({ id: null, causale: "GEN", dataReg: S.anno === new Date().getFullYear() ? today() : `${S.anno}-12-31`, dataDoc: "", numDoc: "", descr: "", righe: [riga("", 0, 0), riga("", 0, 0)], iva: [], fonte: "manuale" });
