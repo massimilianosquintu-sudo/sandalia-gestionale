@@ -2737,7 +2737,9 @@ function liquidazioni() {
     else if (credAnnoRes > 0) { vp9 = credAnnoRes; credAnnoRes = 0; if (M) usatoPre = r2(usatoPre + vp9); dovuta = r2(dovuta - vp9); }
     const ultimo = p === periodi(az).length;
     const vp13 = ultimo ? r2(conf.acconto || 0) : 0, metodo = ultimo && vp13 ? String(conf.metodo || "") : "";
-    const vp12 = az.periodicita === "T" && dovuta > 0 ? r2(dovuta * 0.01) : 0;
+    /* interessi dell'1% solo sulle liquidazioni dei primi tre trimestri: il IV trimestre non li prevede in liquidazione
+       (per i trimestrali per opzione l'1% si calcola nella dichiarazione IVA annuale, rigo VL36) */
+    const vp12 = az.periodicita === "T" && p < 4 && dovuta > 0 ? r2(dovuta * 0.01) : 0;
     const vp14 = r2(dovuta + vp12 - vp13);
     debRip = 0; credRip = 0;
     let versare = 0, credito = 0, cod = "", scad = "";
