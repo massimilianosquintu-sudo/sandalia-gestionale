@@ -1000,6 +1000,12 @@ recalc();rvInit();
 $('#btn-print').addEventListener('click',doPrint);
 $('#btn-print2').addEventListener('click',()=>{renderSheets();setTimeout(()=>window.print(),80)});
 function applyState(st){state=st;bindStatic();Object.keys(SECS).forEach(renderRows);recalc();dirty=false}
+/* dal portale (scadenziario): apre una delega dell'archivio */
+window.portaleApriDelega=async function(cf,id){
+  const k=String(cf||'').toUpperCase(),a=archGet(),it=a[k]&&a[k].items&&a[k].items[id];if(!it||!it.data)return false;
+  if(dirty&&!await askConfirm('Le modifiche non salvate del modello corrente andranno perse. Aprire la delega dall\'archivio?'))return true;
+  applyState(normalize(JSON.parse(JSON.stringify(it.data))));showTab('form');toast(`Delega di ${denomOf(state)||k} · ${lblScad(id)}`);return true;
+};
 /* dal portale: contribuente dall'anagrafica dello Studio (cliente attivo). Un modello di un altro contribuente si sostituisce con uno nuovo. */
 window.portaleSeleziona=async function(c){
   if(!c)return false;const U=v=>String(v||'').trim().toUpperCase();

@@ -4,10 +4,10 @@
   <div class="top-in">
     <div class="top-r">
       <div><p class="eyebrow">Adempimenti dello Studio</p><h1>Scadenziario</h1>
-        <p class="lead">Il calendario fiscale applicato a ogni cliente dell’anagrafica, con lo stato di lavorazione. Si aggiungono le scadenze dei moduli dello Studio (avvisi bonari, deleghe, invii, depositi, protocollo) e le tue scadenze personalizzate.</p></div>
+        <p class="lead">Il calendario fiscale applicato a ogni cliente dell’anagrafica, con lo stato di lavorazione. Si aggiungono le deleghe F24 salvate per i clienti, il calendario generale dei versamenti F24, le scadenze dei moduli dello Studio (avvisi bonari, deleghe, invii, depositi, protocollo) e le tue scadenze personalizzate.</p></div>
       <div class="row no-print"><button class="btn" id="b-csv">Esporta Excel</button><button class="btn" id="b-ics" title="File di calendario per Outlook, Google Calendar o il telefono">Esporta calendario</button></div>
     </div>
-    <nav class="tabs" id="tabs"><button data-tab="agenda">Agenda<span class="c" id="c-agenda"></span></button><button data-tab="cliente">Per cliente</button><button data-tab="mese">Calendario</button><button data-tab="pers">Personalizzate<span class="c" id="c-pers"></span></button><button data-tab="regole">Regole</button></nav>
+    <nav class="tabs" id="tabs"><button data-tab="agenda">Agenda<span class="c" id="c-agenda"></span></button><button data-tab="cliente">Per cliente</button><button data-tab="f24">F24<span class="c" id="c-f24"></span></button><button data-tab="mese">Calendario</button><button data-tab="pers">Personalizzate<span class="c" id="c-pers"></span></button><button data-tab="regole">Regole</button></nav>
   </div>
 </header>
 <main class="wrap">
@@ -29,6 +29,18 @@
       <div id="pc-prof"></div>
     </div>
     <div class="card"><div class="row sp"><h2 id="pc-tit">Adempimenti dell’anno</h2><span class="note" id="pc-sum"></span></div><div id="pc-lista"></div></div>
+  </section>
+
+  <section data-pane="f24" hidden>
+    <div class="card">
+      <div class="row sp"><div><h2>Deleghe F24 dei clienti</h2><p class="sub">Dall’archivio del Modello F24: deleghe salvate e rate dei piani di rateazione. Segna «Versato» quando la delega è stata pagata.</p></div>
+        <div class="row"><div class="seg" id="f24-per" role="group" aria-label="Periodo"></div><div id="f24-cli"></div></div></div>
+      <div id="f24-lista"></div>
+    </div>
+    <div class="card">
+      <div class="row sp"><div><h2 id="f24g-tit">Calendario generale dei versamenti F24</h2><p class="sub">Tutte le scadenze di versamento con il modello F24, con i principali codici tributo e le deleghe dei clienti già pronte per ciascuna data.</p></div><label class="small muted">Anno <select id="f24g-anno"></select></label></div>
+      <div id="f24-gen"></div>
+    </div>
   </section>
 
   <section data-pane="mese" class="card" hidden>
@@ -148,9 +160,30 @@ async function caricaEsterne() {
   }
   EST = out;
 }
+/* ---------------- deleghe F24 dei clienti (archivio del Modello F24) ---------------- */
+let F24D = [];
+function caricaF24() {
+  const A = SL.f24Archivio(), out = [];
+  for (const [cf, x] of Object.entries(A || {})) for (const [id, it] of Object.entries((x && x.items) || {})) {
+    if (!it) continue;
+    const data = /^\d{4}-\d{2}-\d{2}$/.test(it.scadenza || '') ? it.scadenza : /^\d{4}-\d{2}-\d{2}$/.test(id) ? id : ''; if (!data) continue;
+    const st = it.data || {}, cod = [], rate = [];
+    for (const k of ['erario', 'inps', 'regioni', 'imu']) for (const r of st[k] || []) {
+      const c = String(r.cod || r.caus || '').trim(); if (c && !cod.includes(c)) cod.push(c);
+      const m = /^(\d{2})(\d{2})$/.exec(String(r.rat || '').trim()); if (m && +m[2] > 1 && +m[1] <= +m[2]) rate.push(`${+m[1]} di ${+m[2]}`);
+    }
+    const U = v => String(v || '').toUpperCase().replace(/\s/g, ''), c = Clienti.tutti().find(z => [z.cf, z.piva].some(v => v && U(v) === U(cf)));
+    out.push({ cf: U(cf), id, data, saldo: Number(it.saldo) || 0, righe: it.righe || 0, cod, rata: rate[0] || '', nome: (c && nomeCli(c)) || x.denominazione || cf, cliente: c ? c.id : '' });
+  }
+  F24D = out.sort((a, b) => a.data.localeCompare(b.data) || a.nome.localeCompare(b.nome, 'it'));
+}
+const f24Tit = d => d.saldo > 0.004 ? `F24 da versare: € ${fmt(d.saldo)}${d.rata ? ` (rata ${d.rata})` : ''}` : `F24 a saldo zero${d.saldo < -0.004 ? ' (credito residuo)' : ''}: da presentare con Entratel`;
+function eventiF24(Y) {
+  return F24D.filter(d => d.data.slice(0, 4) === String(Y)).map(d => ({ id: `f24d-${d.cf}-${d.id}`, data: d.data, orig: d.data, tit: d.cliente ? f24Tit(d) : `${d.nome}: ${f24Tit(d)}`, desc: `${d.righe} ${d.righe === 1 ? 'riga' : 'righe'}${d.cod.length ? ' · codici ' + d.cod.slice(0, 8).join(', ') + (d.cod.length > 8 ? '…' : '') : ''}${d.cliente ? '' : ' · contribuente non presente in anagrafica'}`, cliente: d.cliente, fonte: 'Modello F24', gruppo: 'F24 dei clienti', f24: d }));
+}
 function eventiAnno(Y) {
   const ev = calendario(Y).map(e => ({ ...e, cli: Clienti.tutti().filter(c => c.stato !== 'cessata').filter(c => { try { return e.applica(profilo(c)); } catch (x) { return false; } }) }));
-  for (const e of personali(Y).concat(EST.filter(x => x.data.slice(0, 4) === String(Y)))) { const c = e.cliente ? Clienti.byId(e.cliente) : null; ev.push({ ...e, cli: c ? [c] : [], studio: !e.cliente }); }
+  for (const e of personali(Y).concat(EST.filter(x => x.data.slice(0, 4) === String(Y)), eventiF24(Y))) { const c = e.cliente ? Clienti.byId(e.cliente) : null; ev.push({ ...e, cli: c ? [c] : [], studio: !e.cliente }); }
   return ev.filter(e => e.cli.length || e.studio).sort((a, b) => a.data.localeCompare(b.data) || a.tit.localeCompare(b.tit));
 }
 const chiave = (e, cid) => `${e.id}|${cid || 'studio'}`;
@@ -217,7 +250,7 @@ function disegnaAgenda() {
       <span class="grow"><b>${esc(e.tit)}</b>${e.orig && e.orig !== e.data ? ` <span class="pill" title="Termine ordinario ${itDate(e.orig)} spostato al primo giorno lavorativo">prorogata</span>` : ''}${e.fonte ? ` <span class="pill acc">${esc(e.fonte)}</span>` : ''}${e.personale ? ' <span class="pill acc">personale</span>' : ''}<div class="small muted">${esc(e.desc)}</div></span>
       <span class="pill ${cls}" title="Posizioni completate">${f}/${t}</span></summary>
       <div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>Cliente</th><th>Stato</th><th>Operatore</th><th>Nota</th><th>Aggiornato</th></tr></thead><tbody>${righe}</tbody></table></div>
-      ${t > 1 ? `<div class="row" style="margin-top:8px"><button class="btn sm" data-tutti="${esc(e.id)}">Segna tutti come fatti</button></div>` : ''}</details>`;
+      ${t > 1 ? `<div class="row" style="margin-top:8px"><button class="btn sm" data-tutti="${esc(e.id)}">Segna tutti come fatti</button></div>` : ''}${e.f24 ? `<div class="row" style="margin-top:8px"><button class="btn sm" data-f24="${esc(e.f24.cf)}|${esc(e.f24.id)}">Apri la delega nel Modello F24</button></div>` : ''}</details>`;
   }).join('');
   kpi();
 }
@@ -271,18 +304,76 @@ $('#pc-prof').addEventListener('change', async e => {
   disegnaCliente();
 });
 
+/* ---------------- calendario generale dei versamenti F24 ---------------- */
+function f24Generale(Y) {
+  const E = [], add = (data, tit, cod, note) => E.push({ data: proroga(data), orig: data, tit, cod, note });
+  const mese = m => MESI[(m + 11) % 12];
+  for (let m = 1; m <= 12; m++) {
+    const extra = [m === 3 ? 'saldo IVA ' + (Y - 1) + ' (6099) e tassa di vidimazione dei libri sociali (7085)' : '', [2, 5, 8, 11].includes(m) ? 'IVA trimestrale e contributi INPS fissi di artigiani e commercianti' : '', m >= 4 && m <= 11 ? 'rate del saldo IVA' : '', m >= 7 && m <= 11 ? 'rate del saldo e primo acconto delle imposte (titolari di partita IVA)' : '', m === 6 ? 'acconto IMU' : '', m === 12 ? 'saldo IMU' : ''].filter(Boolean);
+    add(g16(Y, m), `Versamenti unificati di ${mese(m - 1)} ${m === 1 ? Y - 1 : Y}`, 'Ritenute 1001, 1040, 1038; IVA mensile 6001-6012; addizionali 3802, 3848; contributi dei dipendenti (DM10)', `Ritenute e contributi del mese precedente, IVA dei contribuenti mensili${extra.length ? '; inoltre ' + extra.join('; ') : ''}.${m === 8 ? ' In agosto il termine è il 20.' : ''}`);
+  }
+  add(`${Y}-03-16`, `Saldo IVA ${Y - 1}`, '6099 (rate: interessi 1668)', 'In unica soluzione o a rate mensili fino al 16 novembre; può essere differito con il saldo delle imposte con la maggiorazione dello 0,40% per mese.');
+  add(`${Y}-03-16`, `Tassa annuale di vidimazione dei libri sociali ${Y}`, '7085', '309,87 € (516,46 € con capitale superiore a 516.456,90 €).');
+  [[5, 'I'], [8, 'II'], [11, 'III']].forEach(([m, t]) => add(g16(Y, m), `IVA trimestrale – ${t} trimestre ${Y}`, '6031, 6032, 6033 (interessi dell’1%)', 'Contribuenti trimestrali per opzione.'));
+  [[2, '4ª rata', Y - 1], [5, '1ª rata', Y], [8, '2ª rata', Y], [11, '3ª rata', Y]].forEach(([m, r, y]) => add(g16(Y, m), `INPS artigiani e commercianti – ${r} contributi fissi ${y}`, 'AF, CF (sezione INPS)', 'Contributi sul reddito minimale.'));
+  const fineFeb = SL.fineMese(Y, 2);
+  [[fineFeb, 'IV', Y - 1, '2524'], [`${Y}-05-31`, 'I', Y, '2521'], [`${Y}-09-30`, 'II', Y, '2522'], [`${Y}-11-30`, 'III', Y, '2523']].forEach(([d, t, y, c]) => add(d, `Imposta di bollo sulle fatture elettroniche – ${t} trimestre ${y}`, c, 'Se il bollo del I trimestre non supera 5.000 € si può versare con il II.'));
+  add(`${Y}-06-16`, `IMU – acconto ${Y}`, '3912, 3916, 3918, 3925, 3930', 'Prima rata dell’imposta municipale.');
+  add(`${Y}-06-30`, `Saldo ${Y - 1} e primo acconto ${Y} delle imposte`, 'IRPEF 4001, 4033; IRES 2003, 2001; IRAP 3800, 3812; cedolare 1842, 1840; forfettari 1792, 1790; diritto camerale 3850; INPS IVS e gestione separata', 'Con la maggiorazione dello 0,40% entro il 30 luglio. I titolari di partita IVA possono rateizzare fino al 16 novembre (interessi 1668, 3805).');
+  add(`${Y}-07-30`, 'Saldo e primo acconto con la maggiorazione dello 0,40%', 'Stessi codici del 30 giugno', 'Versamento differito di 30 giorni.');
+  add(`${Y}-11-30`, `Secondo o unico acconto ${Y} delle imposte`, 'IRPEF 4034; IRES 2002; IRAP 3813; cedolare 1841; forfettari 1791; INPS IVS e gestione separata', 'Non rateizzabile.');
+  add(`${Y}-12-16`, `IMU – saldo ${Y}`, '3912, 3916, 3918, 3925, 3930', 'Seconda rata dell’imposta municipale.');
+  add(`${Y}-12-27`, `Acconto IVA ${Y}`, '6013 (mensili), 6035 (trimestrali)', 'Metodo storico, previsionale o analitico.');
+  return E.sort((a, b) => a.data.localeCompare(b.data) || a.tit.localeCompare(b.tit));
+}
+
+/* ---------------- scheda F24 ---------------- */
+let F24P = 'prossime';
+const f24Cli = selCliente($('#f24-cli'), { tutti: 'Tutti i clienti', onChange: () => disegnaF24() });
+$('#f24g-anno').innerHTML = opz([+oggi().slice(0, 4) - 1, +oggi().slice(0, 4), +oggi().slice(0, 4) + 1], +oggi().slice(0, 4));
+$('#f24g-anno').addEventListener('change', () => disegnaF24());
+const statoF24 = d => statoDi({ id: `f24d-${d.cf}-${d.id}` }, d.cliente || '');
+function disegnaF24() {
+  const t = oggi(), fc = f24Cli.value;
+  $('#f24-per').innerHTML = [['prossime', 'Prossimi 60 giorni'], ['scadute', 'Scadute da versare'], ['anno', 'Anno in corso'], ['tutte', 'Tutte']].map(([k, x]) => `<button data-fp="${k}" aria-pressed="${F24P === k}">${x}</button>`).join('');
+  const chiuso = d => ['fatto', 'nd'].includes(statoF24(d).stato);
+  const L = F24D.filter(d => (!fc || d.cliente === fc) && (F24P === 'tutte' || (F24P === 'anno' ? d.data.slice(0, 4) === t.slice(0, 4) : F24P === 'scadute' ? d.data < t && !chiuso(d) : d.data >= addDays(t, -7) && d.data <= addDays(t, 60))));
+  if (!L.length) $('#f24-lista').innerHTML = `<div class="empty">${F24D.length ? 'Nessuna delega nel periodo scelto.' : 'Nessuna delega in archivio: le deleghe salvate nel Modello F24, comprese le rate dei piani, compaiono qui con la loro scadenza.'}</div>`;
+  else {
+    const per = new Map(); L.forEach(d => { if (!per.has(d.data)) per.set(d.data, []); per.get(d.data).push(d); });
+    $('#f24-lista').innerHTML = [...per].map(([data, D]) => {
+      const tot = D.reduce((s, d) => s + Math.max(0, d.saldo), 0), aperte = D.filter(d => !chiuso(d)).length, n = giorni(t, data);
+      return `<h3 style="margin:14px 0 6px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><span class="mono">${itDate(data)}</span><span class="small muted">${giornoSett(data)} · ${quando(data)}</span><span class="pill ${!aperte ? 'ok' : n < 0 ? 'err' : n <= 7 ? 'warn' : ''}">${D.length - aperte}/${D.length} versate</span><span class="small">Totale € ${fmt(tot)}</span></h3>
+        <div class="tw"><table class="t"><thead><tr><th>Contribuente</th><th>Contenuto</th><th class="r">Importo</th><th>Stato</th><th>Operatore</th><th>Nota</th><th></th></tr></thead><tbody>${D.map(d => { const k = chiave({ id: `f24d-${d.cf}-${d.id}` }, d.cliente || ''), s = statoF24(d);
+        return `<tr class="${chiuso(d) ? 'off' : ''}"><td><b>${esc(d.nome)}</b><div class="small muted mono">${esc(d.cf)}${d.cliente ? '' : ' · non in anagrafica'}</div></td><td class="small">${d.rata ? `Rata ${esc(d.rata)} · ` : ''}${d.righe} ${d.righe === 1 ? 'riga' : 'righe'}${d.cod.length ? `<div class="muted mono">${esc(d.cod.slice(0, 10).join(', '))}${d.cod.length > 10 ? '…' : ''}</div>` : ''}</td>
+          <td class="r mono nowrap">${d.saldo > 0.004 ? '€ ' + fmt(d.saldo) : '<span class="muted">saldo zero</span>'}</td><td><select data-st="${esc(k)}" aria-label="Stato">${opz(Object.entries(STATO).map(([a, b]) => [a, a === 'fatto' ? 'Versato' : b[0]]), s.stato)}</select></td>
+          <td><select data-op="${esc(k)}" aria-label="Operatore"><option value="">—</option>${opz(OPERATORI, s.op)}</select></td><td style="min-width:160px"><input data-no="${esc(k)}" value="${esc(s.nota || '')}" placeholder="Nota" aria-label="Nota"></td>
+          <td class="act"><button class="btn sm" data-f24="${esc(d.cf)}|${esc(d.id)}">Apri</button></td></tr>`; }).join('')}</tbody></table></div>`;
+    }).join('');
+  }
+  const Y = +$('#f24g-anno').value, G = f24Generale(Y);
+  $('#f24g-tit').textContent = `Calendario generale dei versamenti F24 ${Y}`;
+  $('#f24-gen').innerHTML = `<div class="tw"><table class="t"><thead><tr><th>Data</th><th>Versamento</th><th>Codici tributo</th><th>Deleghe dei clienti</th></tr></thead><tbody>${G.map(g => { const D = F24D.filter(d => d.data === g.data), tot = D.reduce((s, d) => s + Math.max(0, d.saldo), 0);
+    return `<tr class="${g.data < t ? 'off' : ''}"><td class="nowrap"><b class="mono">${itDate(g.data)}</b><div class="small muted">${giornoSett(g.data)}${g.orig !== g.data ? ' · prorogata' : ''}</div></td><td><b>${esc(g.tit)}</b><div class="small muted">${esc(g.note)}</div></td><td class="small mono">${esc(g.cod)}</td><td class="small nowrap">${D.length ? `${D.length} · € ${fmt(tot)}` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="note" style="margin-top:8px">Le date che cadono di sabato, domenica o in un festivo slittano al primo giorno lavorativo; dal 1° al 20 agosto i versamenti si eseguono entro il 20 agosto. Proroghe e novità normative vanno verificate quando vengono pubblicate.</p>`;
+  const sc = F24D.filter(d => d.data < t && !chiuso(d)).length, pr = F24D.filter(d => d.data >= t && d.data <= addDays(t, 7) && !chiuso(d)).length;
+  $('#c-f24').textContent = sc + pr || ''; $('#c-f24').className = 'c' + (sc ? ' hot' : '');
+}
+$('#f24-per').addEventListener('click', e => { const b = e.target.closest('[data-fp]'); if (b) { F24P = b.dataset.fp; disegnaF24(); } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-f24]'); if (!b) return; const [cf, id] = b.dataset.f24.split('|'); SL.apriDelegaF24(cf, id); });
+
 /* ---------------- calendario mensile ---------------- */
 let MM = oggi().slice(0, 7);
 const mCli = selCliente($('#m-cli'), { tutti: 'Tutti i clienti', onChange: () => disegnaMese() });
 function disegnaMese() {
   const [y, m] = MM.split('-').map(Number), primo = new Date(y, m - 1, 1), off = (primo.getDay() + 6) % 7, ult = new Date(y, m, 0).getDate();
   $('#m-tit').textContent = `${cap(MESI[m - 1])} ${y}`;
-  const fc = mCli.value, E = eventi().filter(e => e.data.slice(0, 7) === MM && (!fc || e.cli.some(c => c.id === fc)));
+  const fc = mCli.value, E = eventi().filter(e => e.data.slice(0, 7) === MM && (!fc || e.cli.some(c => c.id === fc))), GEN = f24Generale(y);
   let h = '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px">' + ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'].map(d => `<div class="small muted b" style="text-align:center">${d}</div>`).join('');
   for (let i = 0; i < off; i++) h += '<div></div>';
   for (let d = 1; d <= ult; d++) {
-    const s = `${y}-${pad(m)}-${pad(d)}`, L = E.filter(e => e.data === s), fest = !SL.lavorativo(s), oggiS = s === oggi();
-    h += `<div style="min-height:86px;border:1px solid var(--line);border-radius:8px;padding:5px 6px;background:${fest ? 'var(--soft)' : 'var(--panel)'};${oggiS ? 'outline:2px solid var(--acc)' : ''}"><div class="small b">${d}</div>${L.slice(0, 4).map(e => { const f = fatti(e), t = totale(e); return `<div class="small" title="${esc(e.tit)}" style="margin-top:3px;padding:2px 4px;border-radius:4px;background:${f >= t ? 'var(--ok-soft)' : 'var(--acc-soft)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.tit)}</div>`; }).join('')}${L.length > 4 ? `<div class="small muted">+${L.length - 4} altre</div>` : ''}</div>`;
+    const s = `${y}-${pad(m)}-${pad(d)}`, L = E.filter(e => e.data === s), fest = !SL.lavorativo(s), oggiS = s === oggi(), G = fc ? [] : GEN.filter(g => g.data === s);
+    h += `<div style="min-height:86px;border:1px solid var(--line);border-radius:8px;padding:5px 6px;background:${fest ? 'var(--soft)' : 'var(--panel)'};${oggiS ? 'outline:2px solid var(--acc)' : ''}"><div class="small b">${d}</div>${L.slice(0, 4).map(e => { const f = fatti(e), t = totale(e); return `<div class="small" title="${esc(e.tit)}" style="margin-top:3px;padding:2px 4px;border-radius:4px;background:${f >= t ? 'var(--ok-soft)' : 'var(--acc-soft)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.tit)}</div>`; }).join('')}${L.length > 4 ? `<div class="small muted">+${L.length - 4} altre</div>` : ''}${G.length ? `<div class="small muted" title="${esc(G.map(g => g.tit).join('\n'))}" style="margin-top:3px;padding:1px 4px;border:1px dashed var(--line);border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">F24: ${G.length === 1 ? esc(G[0].tit) : G.length + ' versamenti'}</div>` : ''}</div>`;
   }
   $('#mese').innerHTML = h + '</div>';
 }
@@ -316,7 +407,7 @@ $('#pers').addEventListener('click', e => { const r = e.target.closest('[data-pe
 function disegnaRegole() {
   const E = calendario(+oggi().slice(0, 4));
   const gr = {}; E.forEach(e => (gr[e.gruppo] = gr[e.gruppo] || []).push(e));
-  $('#regole').innerHTML = `<p class="note">Le scadenze che cadono di sabato, domenica o in un giorno festivo slittano al primo giorno lavorativo; i versamenti dal 1° al 20 agosto si eseguono entro il 20 agosto. Il calendario segue le norme in vigore: proroghe e novità della legge di bilancio vanno verificate quando vengono pubblicate.</p>` +
+  $('#regole').innerHTML = `<p class="note">Le deleghe F24 dei clienti vengono dall’archivio del Modello F24 (deleghe salvate e rate dei piani di rateazione), alla data di scadenza indicata nella delega. Le scadenze che cadono di sabato, domenica o in un giorno festivo slittano al primo giorno lavorativo; i versamenti dal 1° al 20 agosto si eseguono entro il 20 agosto. Il calendario segue le norme in vigore: proroghe e novità della legge di bilancio vanno verificate quando vengono pubblicate.</p>` +
     Object.entries(gr).map(([g, L]) => `<h3 style="margin-top:12px">${esc(g)}</h3><div class="tw"><table class="t"><tbody>${L.filter((e, i, a) => a.findIndex(x => x.tit.replace(/ – .*/, '') === e.tit.replace(/ – .*/, '')) === i).map(e => `<tr><td style="width:40%"><b>${esc(e.tit.replace(/ – .*/, ''))}</b></td><td class="small">${esc(e.desc)}</td></tr>`).join('')}</tbody></table></div>`).join('');
 }
 
@@ -335,14 +426,15 @@ $('#b-ics').onclick = () => {
 };
 
 /* ---------------- avvio e aggiornamenti ---------------- */
-const T = SL.tabs($('#tabs'), t => { if (t === 'cliente') disegnaCliente(); else if (t === 'mese') disegnaMese(); else if (t === 'pers') disegnaPers(); else if (t === 'regole') disegnaRegole(); else disegnaAgenda(); });
-const ridisegna = () => { EVC = null; const t = T.attiva(); if (t === 'cliente') disegnaCliente(); else if (t === 'mese') disegnaMese(); else if (t === 'pers') disegnaPers(); else if (t === 'agenda') disegnaAgenda(); kpi(); };
+const T = SL.tabs($('#tabs'), t => { if (t === 'cliente') disegnaCliente(); else if (t === 'f24') disegnaF24(); else if (t === 'mese') disegnaMese(); else if (t === 'pers') disegnaPers(); else if (t === 'regole') disegnaRegole(); else disegnaAgenda(); });
+const ridisegna = () => { EVC = null; caricaF24(); const t = T.attiva(); if (t === 'f24') disegnaF24(); else if (t === 'cliente') disegnaCliente(); else if (t === 'mese') disegnaMese(); else if (t === 'pers') disegnaPers(); else if (t === 'agenda') disegnaAgenda(); kpi(); };
 C_STATI.ascolta(L => { STATI = new Map(L.map(x => [x.k, x])); ridisegna(); });
 C_PERS.ascolta(L => { PERS = L; ridisegna(); });
 C_PROF.ascolta(L => { PROF = new Map(L.map(x => [x.id, x])); ridisegna(); });
 Clienti.onChange(ridisegna);
-await caricaEsterne(); ridisegna();
-setInterval(async () => { if (!document.hidden) { await caricaEsterne(); ridisegna(); } }, 60000);
+await caricaEsterne(); ridisegna(); disegnaF24();
+window.addEventListener('storage', e => { if (e.key === 'f24-archivio-v1') ridisegna(); });
+setInterval(async () => { if (!document.hidden) { await caricaEsterne(); ridisegna(); if (T.attiva() !== 'f24') disegnaF24(); } }, 60000);
 window.SL_SOGGETTO = () => { const t = T.attiva(); return t === 'cliente' ? nomeCli(pcCli.cliente()) : ''; };
 window.STUDIO_SCADENZE = (da, a) => eventi().filter(e => e.data >= da && e.data <= a).map(e => ({ data: e.data, tit: e.tit, n: totale(e), fatti: fatti(e) }));
 })();

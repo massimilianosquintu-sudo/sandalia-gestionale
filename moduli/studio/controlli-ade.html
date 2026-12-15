@@ -438,6 +438,7 @@ async function salvaPdf(doc, nome) { const b = doc.output('blob'); await scarica
 function apriF24(p) { if (!PT()) { toast('Apri il modulo dal portale per passare i dati al Modello F24.'); return; } PT().apriF24(p).then(r => r && r.msg && toast(r.msg)).catch(e => toast('Modello F24 non disponibile: ' + (e.message || e))); }
 function apriModulo(id) { try { P.SUITE && P.SUITE.apri ? P.SUITE.apri(id) : P.location.hash = id; } catch (e) {} }
 function apriCliente(id) { try { if (PT() && PT().apriCliente) return PT().apriCliente(id); } catch (e) {} toast('Apri la scheda dal menu Clienti del portale.'); }
+function apriDelegaF24(cf, id) { if (!PT() || !PT().apriDelegaF24) { toast('Apri il modulo dal portale per aprire la delega nel Modello F24.'); return; } PT().apriDelegaF24(cf, id).then(r => r && r.msg && toast(r.msg)).catch(e => toast('Modello F24 non disponibile: ' + (e.message || e))); }
 function f24Archivio() { try { return JSON.parse(localStorage.getItem('f24-archivio-v1') || '{}') || {}; } catch (e) { return {}; } }
 
 /* ---------------- avvio ---------------- */
@@ -460,7 +461,7 @@ window.SL = {
   toast, tabs, dialogo, conferma, chiedi, leggi, scrivi, opz,
   scarica, csv, csvLeggi, leggiFile, scegliFile,
   studio, documento, word, intestazione, jspdf, salvaPdf,
-  apriF24, apriModulo, apriCliente, f24Archivio, portale: PT
+  apriF24, apriDelegaF24, apriModulo, apriCliente, f24Archivio, portale: PT
 };
 })();
 

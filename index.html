@@ -997,9 +997,18 @@ async function apriLipe({ anno, xml, nome }) {
 }
 
 async function apriF24(p) {
-  try { await ensureFrame('f24'); show('f24'); frames.f24.el.contentWindow.suiteOpenImport(p); }
+  try { applicato.f24 = ATTIVO; await ensureFrame('f24'); show('f24'); frames.f24.el.contentWindow.suiteOpenImport(p); }
   catch (e) { return { ok: false, msg: `Apertura nel Modello F24 non riuscita (${e.message || e}).` }; }
   return { ok: true, msg: 'Delega aperta nel Modello F24: completa i dati mancanti, poi salvala o genera il file telematico.' };
+}
+
+async function apriDelegaF24(cf, id) {
+  try {
+    applicato.f24 = ATTIVO; await ensureFrame('f24'); show('f24');
+    const w = frames.f24.el.contentWindow; for (let i = 0; i < 25 && !w.portaleApriDelega; i++) await new Promise(r => setTimeout(r, 200));
+    if (!(await w.portaleApriDelega(cf, id))) return { ok: false, msg: 'Delega non trovata nell’archivio del Modello F24.' };
+  } catch (e) { return { ok: false, msg: `Apertura nel Modello F24 non riuscita (${e.message || e}).` }; }
+  return { ok: true };
 }
 
 /* ======================= ANAGRAFICA UNICA ======================= */
@@ -1842,7 +1851,7 @@ function xbrlAggiorna(c) {
 window.PORTALE = {
   versione: '1.0',
   disponibile: (app, anno) => !!modPer(app, anno),
-  apriDichiarazione, apriLipe, apriF24,
+  apriDichiarazione, apriLipe, apriF24, apriDelegaF24,
   daModulo: (mod, rec) => { daModulo(mod, rec); },
   clienti: () => CLIENTI.slice(),
   attivo: () => ATTIVO,
