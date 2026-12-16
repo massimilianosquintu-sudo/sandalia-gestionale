@@ -2026,7 +2026,12 @@ function movimentiDaFoglio(rows) {
     const iDare = H.findIndex(x => /^dare|addebit|uscit|^prelievi|^pagamenti/.test(x));
     const iAvere = H.findIndex(x => /^avere|accredit|entrat|^versamenti|^incassi/.test(x));
     if (iData === undefined || iData < 0 || (iImp < 0 && (iDare < 0 || iAvere < 0))) continue;
-    const iDesc = H.map((x, i) => /descri|causale|dettagli|operazione|beneficiario|ordinante|controparte|motivo|note/.test(x) && !/data|codice/.test(x) ? i : -1).filter(i => i >= 0);
+    // con una colonna Descrizione si usano solo descrizione e controparte (non causale, note o riferimenti)
+    const iDescr = H.findIndex(x => /^descrizione|^dettagli/.test(x));
+    const iDesc = iDescr >= 0 ? [iDescr, ...H.map((x, i) => /beneficiario|ordinante|controparte/.test(x) && i !== iDescr ? i : -1).filter(i => i >= 0)]
+      : H.map((x, i) => /descri|causale|dettagli|operazione|beneficiario|ordinante|controparte|motivo|note/.test(x) && !/data|codice/.test(x) ? i : -1).filter(i => i >= 0);
+    // file con i conti (es. tracciato per Profis): Conto_Dare / Conto_Avere, Note con DA_VERIFICARE
+    const iCD = H.findIndex(x => /^conto[ _]?dare$/.test(x)), iCA = H.findIndex(x => /^conto[ _]?avere$/.test(x)), iNote = H.findIndex(x => /^note$/.test(x));
     const out = [];
     for (const r of rows.slice(h + 1)) {
       const data = dataCella(r[iData]); if (!data) continue;
@@ -2034,7 +2039,11 @@ function movimentiDaFoglio(rows) {
       if (!imp) continue;
       const descr = iDesc.map(i => String(r[i] ?? "").trim()).filter(Boolean).join(" · ");
       if (/saldo (iniziale|finale|contabile|disponibile)/i.test(descr)) continue;
-      out.push({ data, causale: causaleDa(descr, imp), nome: nomeDa(descr, imp), descr, importo: imp });
+      const daVer = iNote >= 0 && /verific/i.test(String(r[iNote] ?? ""));
+      let conto = "";
+      if (iCD >= 0 && iCA >= 0 && !daVer) { const cd = String(r[iCD] ?? "").trim(), ca = String(r[iCA] ?? "").trim(); conto = /^19\./.test(cd) ? ca : /^19\./.test(ca) ? cd : (imp > 0 ? ca : cd); }
+      const causale = causaleDa(descr, imp);
+      out.push({ data, causale, nome: ["80", "90"].includes(causale) ? descr : nomeDa(descr, imp), descr, importo: imp, ...(conto ? { conto, fonteConto: "nel file" } : {}), ...(daVer ? { daVerificare: true } : {}) });
     }
     if (out.length) return out;
   }
@@ -2221,6 +2230,7 @@ function propostaMovimento(m, contoBanca, fonte, file) {
   if (m.ruolo && m.nome) note.push(`Controparte: ${m.nome} (${m.ruolo})`);
   if ((m.rif || []).length) note.push(`Riferimenti: ${m.rif.join(", ")}`);
   if (m.motivo) note.push(`Agente: ${String(m.motivo).slice(0, 200)}`);
+  if (m.daVerificare) anomalie.push("Riga segnata DA VERIFICARE nel file");
   const esito = (r, conf) => ({ reg, anomalie: [...anomalie, ...r.anomalie], note: [...note, ...r.note], conf: r.anomalie.length && conf === "certa" ? "alta" : conf });
   const cb = costoBancario(m.nome) || costoBancario(m.descr);
   if (cb) {
@@ -2274,7 +2284,7 @@ function propostaMovimento(m, contoBanca, fonte, file) {
   if (m.terzo) note.push(`Stesso soggetto di altri movimenti: ${m.terzo[1]}`);
   const cAg = m.conto && contoOk(m.conto) && !isPartitario(m.conto) && m.conto !== contoBanca ? m.conto : "";
   if (!(an && an.tipo === tipo && ["cliente", "fornitore", ""].includes(m.ruolo || "")) || cAg || terzi) {
-    const [c, motivo] = cAg ? [cAg, `Conto indicato dall'agente: ${conto(cAg)?.d || cAg}`] : m.terzo && m.terzo[0] ? m.terzo : regoleBanca(testo, m.importo);
+    const [c, motivo] = cAg ? [cAg, `Conto indicato ${m.fonteConto || "dall'agente"}: ${conto(cAg)?.d || cAg}`] : m.terzo && m.terzo[0] ? m.terzo : regoleBanca(testo, m.importo);
     if (c || !an) {
       if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(c, 0, A)); }
       else { reg.righe.push(riga(c, A, 0)); reg.righe.push(riga(contoBanca, 0, A)); }
