@@ -1986,7 +1986,9 @@ function parseCSVBanca(text) {
     if (p.length < 4) continue;
     const data = parseDataIt(p[0]), imp = parseImporto(p[p.length - 1]);
     if (!data || !imp) continue;
-    out.push({ data, causale: p[1], nome: p.slice(2, p.length - 1).join(" "), importo: imp });
+    // quattro colonne (Blustring): data;causale;nome;importo — cinque colonne (portale): data;causale;nome;descrizione completa;importo
+    if (p.length >= 5) out.push({ data, causale: p[1], nome: p[2], descr: p.slice(3, p.length - 1).join(" ").trim(), importo: imp });
+    else out.push({ data, causale: p[1], nome: p.slice(2, p.length - 1).join(" "), importo: imp });
   }
   return out;
 }
@@ -2067,7 +2069,7 @@ const REGOLE_TERZI = [
   [/\btfr\b|trattamento di fine rapporto|liquidazione (del |al )?(dipendent|personale)/, /^personale c\/liquidazione/i, "39.07.05", "TFR liquidato al dipendente"],
   [/nota spese|rimborso spese (a |al )?(dipendent|personale)|trasferta/, /^personale c\/nota spese/i, "39.07.03", "Rimborso nota spese al personale"],
   [/pignorament|cessione (del )?quinto/, /pignoramenti/i, "39.07.91", "Trattenute su retribuzioni versate a terzi"],
-  [/stipend|retribuz|cedolin|emolument|mensilita|tredicesim|quattordicesim|salari|busta paga/, /^personale c\/retribuzioni$/i, "39.07.01", "Pagamento retribuzioni: chiude il debito verso il personale"],
+  [/stipend|retribuz|cedolin|emolument|mensilit[aà]|tredicesim|quattordicesim|salari|busta paga/, /^personale c\/retribuzioni$/i, "39.07.01", "Pagamento retribuzioni: chiude il debito verso il personale", /consulen|fattur|parcell|pro ?forma|prestazion/],
   [/sindacat|quote sindacali/, /^sindacati c\/ritenute/i, "39.05.07", "Quote sindacali trattenute"],
   [/carta di credito|estratto (conto )?carta|saldo carta|addebito carta|american express|\bamex\b|\bnexi\b|cartasi|diners/, /carte di credito|em\.car\.cred/i, "39.05.19", "Addebito riepilogativo della carta di credito"],
   [/agenzia (delle )?entrate.?riscossione|\bader\b|equitalia|cartell[ae] esattorial|rottamazione/, /agenzia riscossione/i, "35.07.97", "Pagamento all'Agente della riscossione"],
@@ -2076,25 +2078,40 @@ const REGOLE_TERZI = [
   [/prelev\w* (del |dei )?(soci|titolare)|prelevamento utili|giroconto (al |a )?titolare/, null, "", "Prelevamento dei soci o del titolare"],
   [/diritto annuale|camera di commercio|\bcciaa\b/, /^debiti vs cciaa/i, "39.05.91", "Debito verso la Camera di commercio"]
 ];
-function regolaTerzi(testo, importo) {
+function indiceTerzi(testo) {
   const t = String(testo || "").toLowerCase();
-  if (/\bf24\b|\bdelega|\bmodello f24|\btributi/.test(t)) return null;   // i versamenti con F24 hanno il loro trattamento
-  for (const [re, reConto, std, motivo] of REGOLE_TERZI) {
-    if (!re.test(t)) continue;
-    if (/prelevamento/i.test(motivo)) {
-      const di = aziendaCorrente()?.forma === "DI";
-      return [contoPerDescr(di ? /^titolare c\/prelevamenti/i : /^soci c\/prelevamenti/i, di ? "23.01.37" : "23.01.35", "P"), motivo];
-    }
-    if (/finanziamento dei soci/i.test(motivo) && importo < 0) return [contoPerDescr(reConto, std, "P"), "Rimborso del finanziamento ai soci"];
-    return [contoPerDescr(reConto, std), motivo];
+  if (/\bf24\b|\bdelega\b|\bmodello f24|\btributi\b/.test(t)) return -1;
+  return REGOLE_TERZI.findIndex(([re, , , , salvo]) => re.test(t) && !(salvo && salvo.test(t)));
+}
+/* conto e motivo della regola i-esima per un soggetto terzo */
+function esitoTerzi(i, importo) {
+  const [, reConto, std, motivo] = REGOLE_TERZI[i];
+  if (/prelevamento/i.test(motivo)) {
+    const di = aziendaCorrente()?.forma === "DI";
+    return [contoPerDescr(di ? /^titolare c\/prelevamenti/i : /^soci c\/prelevamenti/i, di ? "23.01.37" : "23.01.35", "P"), motivo];
   }
+  if (/finanziamento dei soci/i.test(motivo) && importo < 0) return [contoPerDescr(reConto, std, "P"), "Rimborso del finanziamento ai soci"];
+  return [contoPerDescr(reConto, std), motivo];
+}
+function regolaTerzi(testo, importo) {
+  const i = indiceTerzi(testo);
+  return i >= 0 ? esitoTerzi(i, importo) : null;
+}
+/* il movimento è esso stesso una commissione, un canone o il bollo, anche se la descrizione richiama il bonifico o il fornitore */
+function costoBancario(testo) {
+  const t = String(testo || "").toLowerCase().trim();
+  if (/^(imposta di bollo|bollo (e\/c|estratto|conto))/.test(t)) return [K.bolloCosto, "Imposta di bollo sul conto"];
+  if (/^(commission|comm\.? ?bon|competenze|spese (di )?tenuta|canone (servizi|annuo|mensile|conto)|spese bancarie|costo bonifico)/.test(t)) return [K.commBanca, "Spese e commissioni bancarie"];
   return null;
 }
 function regoleBanca(descr, importo) {
-  const t = String(descr || "").toLowerCase();
-  if (/commission|competenze|spese (di )?tenuta|canone (mensile )?(conto|c\/c)|spese bancarie|costo bonifico|spese invio/.test(t) && !/stipend|edil|amministrat|fattur/.test(t)) return [K.commBanca, "Spese e commissioni bancarie"];
+  const t = String(descr || "").toLowerCase().trim();
+  // il movimento è la commissione o il canone stesso (anche se la descrizione richiama il bonifico a cui si riferisce)
+  if (/^(commission|comm\.? ?bon|competenze|spese (di )?tenuta|canone (servizi|annuo|mensile)|spese bancarie|costo bonifico)/.test(t)
+    || (/commission|competenze|spese (di )?tenuta|canone (mensile )?(conto|c\/c)|spese bancarie|costo bonifico|spese invio/.test(t) && !/stipend|edil|amministrat|fattur/.test(t))) return [K.commBanca, "Spese e commissioni bancarie"];
   if (/imposta di bollo|bollo (e\/c|estratto|conto)/.test(t)) return [K.bolloCosto, "Imposta di bollo sul conto"];
-  if (/\bf24\b|\bdelega|agenzia (delle )?entrate(?!.?riscossione)|\btribut/.test(t)) return ["", "Versamento F24: indicare i conti dei tributi pagati"];
+  if (/\bf24\b|\bdelega\b|agenzia (delle )?entrate(?!.?riscossione)|\btribut/.test(t)) return ["", "Versamento F24: indicare i conti dei tributi pagati"];
+  if (/rata (prestito|mutuo|finanziament)|prestito \d+ rata|finanziamenti .*rata \d+/.test(t)) return ["", "Rata di finanziamento: suddividi la quota capitale (debito verso il finanziatore), gli interessi e le spese"];
   const terzi = regolaTerzi(t, importo); if (terzi && terzi[0]) return terzi;
   if (/interess/.test(t) && !/mora|fattur/.test(t)) return importo > 0 ? [foglia(K.intAtt), "Interessi attivi"] : [K.intPass, "Interessi passivi"];
   if (/prelev.*(contant|atm|bancomat)|prelievo/.test(t)) return [K.cassa, "Prelievo di contanti in cassa"];
@@ -2202,6 +2219,12 @@ function propostaMovimento(m, contoBanca, fonte, file) {
   if ((m.rif || []).length) note.push(`Riferimenti: ${m.rif.join(", ")}`);
   if (m.motivo) note.push(`Agente: ${String(m.motivo).slice(0, 200)}`);
   const esito = (r, conf) => ({ reg, anomalie: [...anomalie, ...r.anomalie], note: [...note, ...r.note], conf: r.anomalie.length && conf === "certa" ? "alta" : conf });
+  const cb = costoBancario(m.nome) || costoBancario(m.descr);
+  if (cb) {
+    if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(cb[0], 0, A)); } else { reg.righe.push(riga(cb[0], A, 0)); reg.righe.push(riga(contoBanca, 0, A)); }
+    reg.descr = testo.slice(0, 200);
+    return { reg, anomalie, note: [cb[1]], conf: "alta" };
+  }
   const aperteC = partiteAperte("C", null, true), aperteF = partiteAperte("F", null, true), aperte = [...aperteC, ...aperteF];
   const an = anagDelMovimento(m, null);
   // 1. scadenze indicate dall'agente
@@ -2244,21 +2267,26 @@ function propostaMovimento(m, contoBanca, fonte, file) {
     if (comb) { const r = regDaPartite(reg, comb.map(x => ({ x, v: x.residuo })), m, contoBanca, an); note.push("Più fatture della stessa controparte pagate con un solo movimento"); return esito(r, "alta"); }
   }
   // 5. conto del terzo indicato dall'agente (enti, amministratori, dipendenti, soci, finanziamenti…) o regole sulla descrizione
-  const terzi = regolaTerzi(testo, m.importo);
+  const terzi = m.terzo || regolaTerzi(testo, m.importo);
+  if (m.terzo) note.push(`Stesso soggetto di altri movimenti: ${m.terzo[1]}`);
   const cAg = m.conto && contoOk(m.conto) && !isPartitario(m.conto) && m.conto !== contoBanca ? m.conto : "";
   if (!(an && an.tipo === tipo && ["cliente", "fornitore", ""].includes(m.ruolo || "")) || cAg || terzi) {
-    const [c, motivo] = cAg ? [cAg, `Conto indicato dall'agente: ${conto(cAg)?.d || cAg}`] : regoleBanca(testo, m.importo);
+    const [c, motivo] = cAg ? [cAg, `Conto indicato dall'agente: ${conto(cAg)?.d || cAg}`] : m.terzo && m.terzo[0] ? m.terzo : regoleBanca(testo, m.importo);
     if (c || !an) {
       if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(c, 0, A)); }
       else { reg.righe.push(riga(c, A, 0)); reg.righe.push(riga(contoBanca, 0, A)); }
       if (/F24/.test(motivo)) reg.causale = "F24";
       if (m.nome && c && !/F24/.test(motivo)) reg.descr = `${entrata ? "Incasso da" : "Pagamento a"} ${m.nome}${motivo && !cAg ? ` · ${motivo}` : ""}`.slice(0, 200);
       if (!c) anomalie.push(motivo || (m.nome ? `Contropartita da scegliere: ${entrata ? "incasso da" : "pagamento a"} ${m.nome}${m.ruolo ? ` (${m.ruolo})` : ""}` : "Contropartita da scegliere"));
-      else note.push(motivo);
+      else if (!m.terzo) note.push(motivo);
       return { reg, anomalie, note, conf: c ? (cAg || terzi ? "alta" : "media") : "bassa" };
     }
   }
   // 6. cliente o fornitore riconosciuto senza fattura aperta corrispondente: acconto o pagamento parziale
+  if (an && an.tipo !== tipo) {
+    if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga("", 0, A)); } else { reg.righe.push(riga("", A, 0)); reg.righe.push(riga(contoBanca, 0, A)); }
+    return { reg, anomalie: [...anomalie, `Il nome corrisponde ${an.tipo === "C" ? "al cliente" : "al fornitore"} ${an.denominazione}, ma il movimento è ${entrata ? "un accredito" : "un addebito"}: scegli la contropartita`], note, conf: "bassa" };
+  }
   if (an) {
     reg.causale = entrata ? "INC" : "PAG"; reg.anagId = an.id; reg.anagNome = an.denominazione;
     reg.descr = `${entrata ? "Incasso da" : "Pagamento a"} ${an.denominazione}`;
@@ -2273,7 +2301,18 @@ function propostaMovimento(m, contoBanca, fonte, file) {
 }
 /* proposte per tutti i movimenti di un estratto: una partita chiusa da un movimento non si propone di nuovo per i successivi */
 function proposteMovimenti(movs, contoBanca, fonte, file, dopo) {
-  const out = [], tmp = [];
+  const out = [], tmp = [], best = new Map(), chiave = m => normNome(m.nome);
+  for (const m of movs) {
+    if (costoBancario(m.nome) || costoBancario(m.descr)) continue;
+    const k = chiave(m), i = indiceTerzi(`${m.nome || ""} · ${m.descr || ""}`);
+    if (k && i >= 0 && (!best.has(k) || i < best.get(k))) best.set(k, i);
+  }
+  // lo stesso soggetto pagato più volte (es. amministratore: "acconto busta paga amministratore" e poi "saldo busta paga") ha lo stesso conto
+  for (const m of movs) {
+    const k = chiave(m); if (!k || !best.has(k) || m.importo >= 0 || m.conto || (m.partite || []).length) continue;
+    const i = indiceTerzi(`${m.nome || ""} · ${m.descr || ""}`);
+    if (i !== best.get(k) && (i >= 0 || /bonific|disposizione|a favore/i.test(`${m.nome || ""} ${m.descr || ""}`))) m.terzo = esitoTerzi(best.get(k), m.importo);
+  }
   try {
     for (const m of movs) { const p = propostaMovimento(m, contoBanca, fonte, file); if (dopo) dopo(p); out.push(p); const t = { reg: p.reg }; tmp.push(t); S.coda.push(t); }
   } finally { S.coda = S.coda.filter(q => !tmp.includes(q)); }
