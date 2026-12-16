@@ -1235,12 +1235,13 @@ window.ClaudeAPI = (function () {
     try { return JSON.parse(s); } catch (e) {}
     const a = s.search(/[\[{]/); if (a < 0) throw new Error("Risposta dell'agente senza dati JSON");
     const ch = s[a], chiusa = ch === "{" ? "}" : "]", b = s.lastIndexOf(chiusa);
-    return JSON.parse(s.slice(a, b + 1));
+    if (b <= a) { const e = new Error("Risposta dell'agente incompleta o troncata"); e.code = "truncated"; throw e; }
+    try { return JSON.parse(s.slice(a, b + 1)); } catch (e) { throw new Error("Risposta dell'agente non è JSON valido"); }
   }
   function sample() {
     if (!attivo()) return null;
     const fn = (input, opts) => chiama(input, opts || {});
-    fn.json = async (input, opts) => { const istr = "\n\nRispondi esclusivamente con JSON valido, senza testo prima o dopo e senza blocchi di codice."; const inp = Array.isArray(input) ? input.map((m, i) => i === input.length - 1 ? { ...m, content: m.content + istr } : m) : String(input) + istr; return estraiJson((await chiama(inp, opts || {})).text); };
+    fn.json = async (input, opts) => { const istr = "\n\nRispondi esclusivamente con JSON valido, senza testo prima o dopo e senza blocchi di codice."; const inp = Array.isArray(input) ? input.map((m, i) => i === input.length - 1 ? { ...m, content: m.content + istr } : m) : String(input) + istr; const r = await chiama(inp, opts || {}, (opts && opts.maxTokens) || 8192); if (r.truncated) { const e = new Error("Risposta dell'agente troppo lunga ed è stata troncata: riduci il documento o dividilo in parti più piccole"); e.code = "truncated"; throw e; } return estraiJson(r.text); };
     fn.limits = async () => ({ images: { maxCount: 20, maxBytes: 5 * 1024 * 1024 } });
     fn.viaApi = true;
     return fn;
@@ -2220,15 +2221,16 @@ async function gestisciBanca(files) {
 /* ---------- agente AI ---------- */
 function erroreAgente(e) {
   const m = { not_granted: "Uso dell'agente non autorizzato in questa vista", sampling_disabled: "Agente non disponibile per questo account", rate_limited: "Troppe richieste ravvicinate: riprova tra qualche minuto",
-    invalid_json: "L'agente non ha restituito dati leggibili: riprova", prompt_too_large: "Documento troppo lungo: dividilo in parti", image_rejected: "Immagine non accettata", refused: "L'agente non ha elaborato questo documento", cancelled: "Interrotto" };
+    invalid_json: "L'agente non ha restituito dati leggibili: riprova", prompt_too_large: "Documento troppo lungo: dividilo in parti", image_rejected: "Immagine non accettata", refused: "L'agente non ha elaborato questo documento", cancelled: "Interrotto",
+    truncated: "Il documento è troppo esteso per una sola risposta dell'agente: dividilo in parti più piccole (ad esempio pochi mesi di estratto conto alla volta) e riprova" };
   if (e && ["not_granted", "sampling_disabled", "not_declared", "capability_disabled", "capability_removed"].includes(e.code)) { S.sample = null; renderStato(); }
   return m[e && e.code] || `Servizio temporaneamente non disponibile${e && e.code ? ` (codice ${e.code})` : e && e.message ? ` (${String(e.message).slice(0, 120)})` : ""}: riprova`;
 }
-async function chiediJson(etichetta, prompt, images) {
+async function chiediJson(etichetta, prompt, images, maxTokens) {
   if (!S.sample) { log(etichetta, "Agente AI non disponibile in questa vista", "err"); return null; }
   const id = log(etichetta, "In lettura dall'agente…", "work");
   S.busy++; renderStato();
-  try { const out = await S.sample.json(prompt, images ? { images } : {}); aggiornaLog(id, "Lettura completata", "ok"); return out; }
+  try { const out = await S.sample.json(prompt, { ...(images ? { images } : {}), ...(maxTokens ? { maxTokens } : {}) }); aggiornaLog(id, "Lettura completata", "ok"); return out; }
   catch (e) { aggiornaLog(id, erroreAgente(e), "err"); return null; }
   finally { S.busy--; renderStato(); }
 }
@@ -2271,7 +2273,7 @@ Regole: importi in euro con il punto decimale; "paese" è il codice ISO a due le
 async function agenteBanca(name, text, images, contoBanca) {
   const prompt = `Leggi l'estratto conto bancario ${images ? "nelle immagini allegate" : "riportato sotto"} ed elenca tutti i movimenti presenti, anche se riguardano più mesi.
 Rispondi solo con un array JSON di oggetti {"data":"AAAA-MM-GG","causale":"30","nome":"","importo":0.00}. Causale: 30 per i bonifici ricevuti e gli incassi da clienti, 90 per gli altri accrediti, 10 per i bonifici fatti e i pagamenti a fornitori, 80 per gli altri addebiti. "nome": per bonifici e pagamenti solo il nome del cliente o fornitore, altrimenti la descrizione del movimento. "importo": positivo per gli accrediti, negativo per gli addebiti. Escludi saldi iniziali e finali.${text ? `\n\nEstratto conto:\n<<<\n${text.slice(0, 120000)}\n>>>` : ""}`;
-  const o = await chiediJson(name, prompt, images);
+  const o = await chiediJson(name, prompt, images, 16000);
   const movs = (Array.isArray(o) ? o : []).map(m => ({ data: ISO(m.data) ? m.data : parseDataIt(m.data), causale: String(m.causale || ""), nome: String(m.nome || ""), importo: r2(m.importo) })).filter(m => m.data && m.importo);
   if (!movs.length) return log(name, "Nessun movimento trovato", "err");
   log(name, `${movs.length} movimenti letti dall'agente`, "ok");
