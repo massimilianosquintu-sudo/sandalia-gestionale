@@ -1999,15 +1999,24 @@ function dataCella(v) {
   return parseDataIt(String(v ?? "").trim().split(" ")[0]);
 }
 const importoCella = v => typeof v === "number" ? r2(v) : parseImporto(String(v ?? "").replace(/[^\d,.\-+]/g, ""));
+/* controparte letta dalla descrizione dell'operazione */
+function nomeDa(descr, importo) {
+  const s = String(descr || "").replace(/\s+/g, " ").trim();
+  const STOP = "(?=\\s+(?:(?:EUR|IBAN|INFO|CRO|TRN|ID|CAUS|CAUSALE|COD|RIF|DATA|BIC|NOTE|PER|NUM|SPESE|COMM|OPERAZIONE|ABI|MANDATO|SALDO|ACCONTO|FATT|FATTURA|FATTURE|FT|DEB|CRED|DEL|IMPORTO)\\b|N[.:]|ABI-CAB)|\\s*$|\\s*[,;]|\\s+\\d+[.,]\\d{2}\\b)";
+  const prove = [
+    new RegExp(`(?:a favore di|beneficiario|benef\\.)\\s*[:.]?\\s*(.{2,70}?)${STOP}`, "i"),
+    new RegExp(`(?:\\bo\\/c|\\bord\\.?|\\bordinante|\\bda|\\ba)\\s*:\\s*(.{2,70}?)${STOP}`, "i"),
+    /circuito\s+(?:internazionale|nazionale|pagobancomat)?\s*(?:\w{2,5}\*)?(.{2,60}?)\s+\S+\s+[A-Z]{3}\s+Operazione/i,
+    new RegExp(`(?:\\bSDD|addebito diretto)(?:\\s+(?:core|b2b))?\\s+(?!a favore)(.{2,60}?)${STOP}`, "i")
+  ];
+  if (importo > 0) prove.unshift(prove.splice(1, 1)[0]);   // negli accrediti conta chi paga (ordinante), non il beneficiario
+  for (const re of prove) { const m = s.match(re); const n = m && m[1].replace(/[\s,;:\-]+$/, "").trim(); if (n && n.length >= 2 && !/^\d+$/.test(n)) return n; }
+  return s;
+}
 function causaleDa(descr, importo) {
   const t = String(descr || "").toLowerCase();
-  if (importo > 0) return /bonific|accredito.*(da|ord)|a vostro favore|incasso|versamento da|giroconto da/.test(t) && !/stipend|interess|pos|rimborso imposta/.test(t) ? "30" : "90";
-  return /bonific|disposizione|pagamento (a|fornit)|sdd|addebito diretto|ri\.?ba|rid /.test(t) && !/f24|delega|stipend|imposta|commission|canone/.test(t) ? "10" : "80";
-}
-function nomeDa(descr) {
-  const s = String(descr || "").replace(/\s+/g, " ").trim();
-  const m = s.match(/(?:ORD(?:INANTE)?|DA|A FAVORE DI|BENEF(?:ICIARIO)?|BEN|A)\s*[:.]\s*([A-Z0-9][A-Z0-9 .&'\-]{2,60}?)(?=\s+(?:IBAN|INFO|CRO|TRN|ID|CAUS|COD|RIF|DATA|BIC|NOTE|PER)\b|\s*$|,)/i);
-  return m ? m[1].trim() : s;
+  if (importo > 0) return /bonific|accredito.*(da|ord)|a vostro favore|incasso|versamento da|giroconto da|\bo\/c\b/.test(t) && !/stipend|interess|pos|rimborso imposta/.test(t) ? "30" : "90";
+  return /bonific|disposizione|pagamento (a|fornit)|sdd|addebito diretto|ri\.?ba|rid |circuito|operazione carta|pagamento pos/.test(t) && !/f24|\bdelega\b|stipend|imposta|^commission|^comm\.|canone|rata prestito|finanziament/.test(t) ? "10" : "80";
 }
 function movimentiDaFoglio(rows) {
   rows = rows.filter(r => Array.isArray(r) && r.some(c => c !== null && c !== undefined && String(c).trim() !== ""));
@@ -2031,7 +2040,7 @@ function movimentiDaFoglio(rows) {
       if (!imp) continue;
       const descr = iDesc.map(i => String(r[i] ?? "").trim()).filter(Boolean).join(" · ");
       if (/saldo (iniziale|finale|contabile|disponibile)/i.test(descr)) continue;
-      out.push({ data, causale: causaleDa(descr, imp), nome: nomeDa(descr), descr, importo: imp });
+      out.push({ data, causale: causaleDa(descr, imp), nome: nomeDa(descr, imp), descr, importo: imp });
     }
     if (out.length) return out;
   }
@@ -2442,6 +2451,101 @@ async function gestisciDocumenti(files) {
   };
   for (const f of files) await uno(f.name, f);
 }
+/* ---------- estratto conto in PDF: lettura locale per colonne, verificata con i saldi ---------- */
+/* righe di ogni pagina con le parole e la loro posizione (x in punti) */
+async function righePdf(pdf, maxPag = 60) {
+  const pagine = [];
+  for (let i = 1; i <= Math.min(pdf.numPages, maxPag); i++) {
+    const pg = await pdf.getPage(i), tc = await pg.getTextContent(), toks = [];
+    for (const it of tc.items) {
+      const s = it.str || ""; if (!s.trim()) continue;
+      const x = it.transform[4], y = it.transform[5], w = it.width || s.length * 4, cw = w / Math.max(1, s.length);
+      for (const m of s.matchAll(/\S+/g)) toks.push({ s: m[0], x: x + m.index * cw, x2: x + (m.index + m[0].length) * cw, y });
+    }
+    toks.sort((a, b) => b.y - a.y || a.x - b.x);
+    const righe = [];
+    for (const t of toks) {
+      const r = righe[righe.length - 1];
+      if (r && Math.abs(r.y - t.y) <= 2.2) r.t.push(t); else righe.push({ y: t.y, t: [t] });
+    }
+    righe.forEach(r => r.t.sort((a, b) => a.x - b.x));
+    pagine.push(righe);
+  }
+  return pagine;
+}
+/* testo con le colonne allineate (come lo si vede sulla pagina), per l'agente */
+function testoImpaginato(pagine) {
+  return pagine.map((righe, i) => `--- pagina ${i + 1} ---\n` + righe.map(r => {
+    let l = "";
+    for (const t of r.t) { const c = Math.round(t.x / 4); if (l.length < c) l += " ".repeat(c - l.length); else if (l && !l.endsWith(" ")) l += " "; l += t.s; }
+    return l.replace(/\s+$/, "");
+  }).join("\n")).join("\n");
+}
+const RE_DATA_EC = /^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2}|\d{4})$/;
+const RE_IMP_EC = /^[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}[-+]?$/;
+const isoEc = s => { const m = String(s).match(RE_DATA_EC); if (!m) return ""; const y = m[3].length === 2 ? "20" + m[3] : m[3]; return ISO(`${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`) ? `${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : ""; };
+const impEc = s => { const neg = /^-|-$/.test(s); const v = r2(Number(String(s).replace(/[-+]/g, "").replace(/\./g, "").replace(",", "."))); return neg ? -v : v; };
+const COL_USCITE = /^(DARE|USCITE|ADDEBITI|ADDEBITO|DEBITO|DEBITI|PAGAMENTI|PRELEVAMENTI)$/i, COL_ENTRATE = /^(AVERE|ENTRATE|ACCREDITI|ACCREDITO|CREDITO|CREDITI|VERSAMENTI)$/i, COL_IMPORTO = /^IMPORTO$/i, COL_SALDO = /^SALDO$/i;
+function estrattoDaPdf(pagine) {
+  const movs = []; let col = null, ini = null, fin = null; const tot = {};
+  const testo = r => r.t.map(t => t.s).join(" ");
+  const banda = (t, b) => b && t.x2 >= b.x1 - 30 && t.x2 <= b.x2 + 14;
+  const valoreRiga = (r, cond) => { const a = r.t.filter(t => RE_IMP_EC.test(t.s) && cond(t)); return a.length ? a[a.length - 1] : null; };
+  const segno = t => {   // dalla colonna in cui si trova l'importo
+    if (!col) return impEc(t.s);
+    if (col.imp && banda(t, col.imp)) return impEc(t.s);
+    const dU = col.out ? Math.abs(t.x2 - col.out.x2) : 1e9, dE = col.in ? Math.abs(t.x2 - col.in.x2) : 1e9;
+    return dU < dE ? -Math.abs(impEc(t.s)) : Math.abs(impEc(t.s));
+  };
+  const inColonna = t => col && (banda(t, col.out) || banda(t, col.in) || banda(t, col.imp)) && !banda(t, col.saldo);
+  let cur = null;
+  for (const righe of pagine) {
+    const riporto = cur; if (riporto) riporto.y = undefined; cur = null;   // la descrizione può proseguire dopo l'intestazione della pagina successiva
+    for (const r of righe) {
+      const s = testo(r), su = s.toUpperCase();
+      // intestazione delle colonne
+      const tU = r.t.find(t => COL_USCITE.test(t.s)), tE = r.t.find(t => COL_ENTRATE.test(t.s)), tI = r.t.find(t => COL_IMPORTO.test(t.s));
+      if ((tU && tE) || (tI && /DATA/i.test(s))) {
+        const b = t => t ? { x1: t.x, x2: t.x2 } : null, tS = r.t.find(t => COL_SALDO.test(t.s) && t.x > Math.max(tU?.x || 0, tE?.x || 0, tI?.x || 0));
+        col = { out: b(tU), in: b(tE), imp: tU && tE ? null : b(tI), saldo: b(tS) }; cur = riporto; continue;
+      }
+      // date iniziali della riga (a sinistra delle colonne degli importi, se la descrizione sta a destra)
+      const limDate = col ? Math.min(col.out?.x1 ?? 1e9, col.in?.x1 ?? 1e9, col.imp?.x1 ?? 1e9) : 1e9;
+      const lead = []; for (const t of r.t) { if (RE_DATA_EC.test(t.s) && lead.length < 3 && t.x < limDate && (!cur || t.x < cur.x0 - 6)) lead.push(t); else break; }
+      // saldi e totali (in tabella con la data, oppure nel riepilogo)
+      // riga di saldo o di totale: nella tabella la parola apre la descrizione, nel riepilogo può stare ovunque
+      const dopoDate = r.t.filter(t => !lead.includes(t)).filter(t => !RE_IMP_EC.test(t.s)).map(t => t.s).join(" ").toUpperCase();
+      const RE_SALDI = /^(SALDO\s+(INIZIALE|PRECEDENTE|DI APERTURA|INIZIO|FINALE|CONTABILE|DI CHIUSURA|AL\b|A RIPORTARE)|RIPORTO|NUOVO SALDO|TOTALE\s+(ENTRATE|USCITE|ACCREDITI|ADDEBITI|AVERE|DARE|MOVIMENTI|VERSAMENTI|PRELEVAMENTI))/;
+      if (lead.length ? RE_SALDI.test(dopoDate) : RE_SALDI.test(su.replace(/^.*?(?=SALDO|TOTALE|NUOVO SALDO|RIPORTO)/, ""))) {
+        const v = valoreRiga(r, t => !lead.includes(t));
+        if (v) {
+          const val = lead.length && inColonna(v) ? segno(v) : impEc(v.s);
+          if (/SALDO\s+(INIZIALE|PRECEDENTE|DI APERTURA|INIZIO)|SALDO AL .*INIZI/.test(su)) { if (ini === null || lead.length) ini = val; }
+          else if (/SALDO\s+(FINALE|CONTABILE FINALE|DI CHIUSURA)|NUOVO SALDO|SALDO AL .*FINAL/.test(su)) { if (fin === null || lead.length) fin = val; }
+          else if (/TOTALE\s+(ENTRATE|ACCREDITI|AVERE|MOVIMENTI AVERE|VERSAMENTI)/.test(su)) tot.in = Math.abs(impEc(v.s));
+          else if (/TOTALE\s+(USCITE|ADDEBITI|DARE|MOVIMENTI DARE|PRELEVAMENTI)/.test(su)) tot.out = Math.abs(impEc(v.s));
+        }
+        cur = null; continue;
+      }
+      if (!col) continue;
+      if (lead.length) {
+        const imp = r.t.filter(t => !lead.includes(t) && RE_IMP_EC.test(t.s) && inColonna(t));
+        if (!imp.length) { if (cur && r.t[0].x >= cur.x0 - 6) { cur.descr += " " + s; cur.y = r.y; } else cur = null; continue; }
+        const a = imp[0], resto = r.t.filter(t => !lead.includes(t) && !imp.includes(t) && !banda(t, col.saldo));
+        const nuovo = { data: isoEc(lead[0].s), importo: segno(a), descr: resto.map(t => t.s).join(" "), x0: resto[0]?.x ?? a.x2 + 4 };
+        if (!nuovo.data || !nuovo.importo) { cur = null; continue; }
+        nuovo.y = r.y; movs.push(nuovo); cur = nuovo; continue;
+      }
+      // seguito della descrizione del movimento precedente
+      // (le righe più a sinistra, come i piè di pagina, non interrompono la descrizione; un salto ampio sì)
+      if (cur && !(cur.y !== undefined && cur.y - r.y > 30) && r.t[0].x >= cur.x0 - 6 && !r.t.some(t => RE_IMP_EC.test(t.s) && inColonna(t))) { cur.descr += " " + s; cur.y = r.y; }
+    }
+  }
+  const somma = r2(movs.reduce((t, m) => t + m.importo, 0)), ent = r2(movs.filter(m => m.importo > 0).reduce((t, m) => t + m.importo, 0)), usc = r2(-movs.filter(m => m.importo < 0).reduce((t, m) => t + m.importo, 0));
+  const okSaldi = ini !== null && fin !== null && Math.abs(r2(ini + somma) - fin) < 0.01;
+  const okTot = tot.in !== undefined && tot.out !== undefined && Math.abs(ent - tot.in) < 0.01 && Math.abs(usc - tot.out) < 0.01;
+  return { movs: movs.map(({ x0, y, ...m }) => ({ ...m, descr: m.descr.replace(/\s+/g, " ").trim() })), colonne: !!col, ok: movs.length > 0 && (okSaldi || okTot), okSaldi, okTot, ini, fin, ent, usc, tot };
+}
 async function gestisciBanca(files) {
   const az = aziendaCorrente(); if (!az) return log("Banca", "Crea prima l'azienda", "err");
   const contoBanca = $("#sel-banca").value;
@@ -2450,7 +2554,22 @@ async function gestisciBanca(files) {
     try {
       if (/\.pdf$/i.test(f.name)) {
         const { pdf, text } = await testoPdf(f);
-        if (text.replace(/\s/g, "").length > 80) await agenteBanca(f.name, text, null, contoBanca);
+        if (text.replace(/\s/g, "").length > 80) {
+          // lettura locale per colonne, senza limiti di lunghezza; l'agente solo se i saldi non quadrano
+          const pagine = await righePdf(pdf), ec = estrattoDaPdf(pagine);
+          const movimenti = () => ec.movs.map(m => { const causale = causaleDa(m.descr, m.importo); return { ...m, causale, nome: ["80", "90"].includes(causale) ? m.descr : nomeDa(m.descr, m.importo) }; });
+          if (ec.ok) {
+            log(f.name, `${ec.movs.length} movimenti letti dal PDF e verificati: ${ec.okSaldi ? `saldo iniziale ${num(ec.ini)} € + movimenti = saldo finale ${num(ec.fin)} €` : `entrate ${num(ec.ent)} € e uscite ${num(ec.usc)} € come i totali dell'estratto`}`, "ok");
+            await accoda(proposteMovimenti(movimenti(), contoBanca, "banca", f.name)); continue;
+          }
+          if (!S.sample) {
+            if (!ec.movs.length) throw new Error("Movimenti non riconosciuti nel PDF e agente non disponibile: esporta l'estratto in Excel o CSV dalla banca");
+            log(f.name, `${ec.movs.length} movimenti letti dal PDF, ma non quadrano con i saldi dell'estratto${ec.ini !== null && ec.fin !== null ? ` (differenza ${num(r2(ec.ini + ec.ent - ec.usc - ec.fin))} €)` : ""}: controllali uno per uno`, "err");
+            await accoda(proposteMovimenti(movimenti(), contoBanca, "banca", f.name).map(p => (p.anomalie.push("Lettura del PDF non verificata con i saldi: controlla data e importo"), p))); continue;
+          }
+          if (ec.movs.length) log(f.name, `Lettura per colonne non verificata con i saldi (${ec.movs.length} movimenti): passo l'estratto all'agente`, "work");
+          await agenteBanca(f.name, testoImpaginato(pagine), null, contoBanca, ec);
+        }
         else if (S.imgLimits) await agenteBanca(f.name, "", await immaginiPdf(pdf, Math.min(S.imgLimits.maxCount, 5)), contoBanca);
         else throw new Error("PDF scansionato: in questa vista l'agente non può leggere immagini");
         continue;
@@ -2522,9 +2641,9 @@ Regole: importi in euro con il punto decimale; "paese" è il codice ISO a due le
   if (!info.data) p.anomalie.push("Data mancante");
   await accoda([p]);
 }
-async function agenteBanca(name, text, images, contoBanca) {
+async function agenteBanca(name, text, images, contoBanca, ec) {
   const az = aziendaCorrente(), ctx = contestoBanca(text || "");
-  const prompt = `Sei il contabile di uno studio commercialista italiano e tieni la contabilità di ${az.denominazione}${az.forma ? ` (${az.forma})` : ""}. Leggi l'estratto conto bancario ${images ? "nelle immagini allegate" : "riportato sotto"} ed elenca tutti i movimenti presenti, anche se riguardano più mesi. Escludi saldi iniziali e finali.
+  const promptBanca = (text, conImmagini, parte) => `Sei il contabile di uno studio commercialista italiano e tieni la contabilità di ${az.denominazione}${az.forma ? ` (${az.forma})` : ""}. Leggi l'estratto conto bancario ${conImmagini ? "nelle immagini allegate" : "riportato sotto"} ed elenca tutti i movimenti presenti, anche se riguardano più mesi. Escludi saldi iniziali e finali.${parte ? ` Questa è la parte ${parte} dell'estratto: elenca solo i movimenti di queste pagine.` : ""}${conImmagini ? "" : "\nIl testo riproduce le pagine con le colonne allineate come sul documento: un importo sotto la colonna Dare, Uscite o Addebiti è un addebito (negativo), sotto Avere, Entrate o Accrediti è un accredito (positivo); la descrizione di un movimento può continuare nelle righe seguenti."}
 Per ogni movimento leggi con attenzione TUTTA la descrizione dell'operazione bancaria (causale, ordinante, beneficiario, "a favore di", "per conto di", informazioni per il beneficiario, riferimenti, codici) e stabilisci:
 1. la controparte, cioè la terza persona, l'impresa o l'ente che paga o riceve il denaro (non la banca, salvo per commissioni, interessi e finanziamenti), e il suo ruolo: cliente, fornitore, amministratore, dipendente, collaboratore, socio, ente previdenziale (INPS, INAIL, Cassa Edile, Enasarco, fondi pensione), erario (F24, Agenzia delle Entrate, Agente della riscossione), banca o finanziaria, altro;
 2. i riferimenti citati: numeri e date di fatture, periodi, rate, mensilità;
@@ -2532,15 +2651,27 @@ Per ogni movimento leggi con attenzione TUTTA la descrizione dell'operazione ban
 4. se il movimento non chiude partite di clienti o fornitori, il conto di contropartita dall'elenco dei conti: i pagamenti a terzi chiudono il debito verso di loro (per esempio Edilcassa Sardegna o Cassa Edile → debiti verso cassa edile; compenso dell'amministratore → debiti verso amministratori; stipendi → personale c/retribuzioni; addebito della carta di credito → debiti verso emittenti carte di credito; finanziamento dei soci → soci c/finanziamento); tieni conto dei saldi dei conti e delle scelte fatte in passato per movimenti simili.
 Rispondi solo con un array JSON di oggetti:
 {"data":"AAAA-MM-GG","causale":"30","nome":"","descrizione":"","ruolo":"","piva":"","cf":"","riferimenti":[],"anagId":"","partite":[{"id":"","importo":0.00}],"conto":"","motivo":"","importo":0.00}
-Regole: causale 30 per bonifici ricevuti e incassi da clienti, 90 per gli altri accrediti, 10 per bonifici fatti e pagamenti a fornitori, 80 per gli altri addebiti; "nome" è il nome della controparte (non il testo della causale); "descrizione" è il testo completo dell'operazione come scritto nell'estratto, al massimo 300 caratteri; "importo" positivo per gli accrediti, negativo per gli addebiti; "anagId" e gli "id" delle partite solo dagli elenchi sotto; "importo" di ciascuna partita è la quota del movimento attribuita a quella partita, in valore assoluto; "conto" solo un codice dell'elenco dei conti, e vuoto se il movimento chiude partite di clienti o fornitori o se non sei sicuro; "motivo" è una breve spiegazione in italiano dell'abbinamento. Non inventare: lascia vuoti i campi che non ricavi dal documento.
+Regole: causale 30 per bonifici ricevuti e incassi da clienti, 90 per gli altri accrediti, 10 per bonifici fatti e pagamenti a fornitori, 80 per gli altri addebiti; "nome" è il nome della controparte (non il testo della causale); "descrizione" è il testo completo dell'operazione come scritto nell'estratto, al massimo 200 caratteri; "importo" positivo per gli accrediti, negativo per gli addebiti; "anagId" e gli "id" delle partite solo dagli elenchi sotto; "importo" di ciascuna partita è la quota del movimento attribuita a quella partita, in valore assoluto; "conto" solo un codice dell'elenco dei conti, e vuoto se il movimento chiude partite di clienti o fornitori o se non sei sicuro; "motivo" è una spiegazione in italiano dell'abbinamento in poche parole (massimo 15), vuota se non hai abbinato nulla. Non inventare: lascia vuoti i campi che non ricavi dal documento.
 Partite aperte (scadenze di clienti e fornitori):
 ${JSON.stringify(ctx.partite)}
 Anagrafiche di clienti e fornitori:
 ${JSON.stringify(ctx.anag)}
 Conti utilizzabili (codice, descrizione, saldo):
 ${ctx.conti.join("\n")}
-${ctx.storia.length ? `Movimenti simili registrati in passato (descrizione → conto):\n${ctx.storia.join("\n")}\n` : ""}${text ? `\nEstratto conto:\n<<<\n${text.slice(0, 120000)}\n>>>` : ""}`;
-  const o = await chiediJson(name, prompt, images, 64000);
+${ctx.storia.length ? `Movimenti simili registrati in passato (descrizione → conto):\n${ctx.storia.join("\n")}\n` : ""}${text ? `\nEstratto conto:\n<<<\n${text.slice(0, 60000)}\n>>>` : ""}`;
+  // estratti lunghi: blocchi di pagine, una risposta dell'agente per blocco (niente risposte troncate)
+  const blocchi = [];
+  if (text && text.length > 30000) {
+    let b = "";
+    for (const p of text.split(/(?=--- pagina \d+ ---)/)) { if (b && b.length + p.length > 30000) { blocchi.push(b); b = ""; } b += p; }
+    if (b) blocchi.push(b);
+  } else blocchi.push(text || "");
+  let o = [];
+  for (let i = 0; i < blocchi.length; i++) {
+    const parte = blocchi.length > 1 ? `${i + 1} di ${blocchi.length}` : "", et = parte ? `${name} (parte ${parte})` : name;
+    const r = await chiediJson(et, promptBanca(blocchi[i], !!images, parte), images, 64000);
+    if (Array.isArray(r)) o = o.concat(r); else if (parte) log(et, "Parte non letta dall'agente: riprova", "err");
+  }
   const arr = s => Array.isArray(s) ? s.map(x => String(x || "").trim()).filter(Boolean).slice(0, 10) : (s ? [String(s)] : []);
   const movs = (Array.isArray(o) ? o : []).map(m => ({
     data: ISO(m.data) ? m.data : parseDataIt(m.data), causale: String(m.causale || ""), nome: String(m.nome || "").trim(), descr: String(m.descrizione || "").replace(/\s+/g, " ").trim().slice(0, 300), importo: r2(m.importo),
@@ -2550,6 +2681,11 @@ ${ctx.storia.length ? `Movimenti simili registrati in passato (descrizione → c
   })).filter(m => m.data && m.importo);
   if (!movs.length) return log(name, "Nessun movimento trovato", "err");
   log(name, `${movs.length} movimenti letti dall'agente`, "ok");
+  if (ec && ec.ini !== null && ec.fin !== null) {
+    const diff = r2(ec.ini + movs.reduce((t, m) => t + m.importo, 0) - ec.fin);
+    if (Math.abs(diff) >= 0.01) log(name, `Attenzione: con i movimenti letti il saldo iniziale ${num(ec.ini)} € non arriva al saldo finale ${num(ec.fin)} € (differenza ${num(diff)} €): controlla le righe`, "err");
+    else log(name, `Movimenti verificati con il saldo iniziale e finale dell'estratto`, "ok");
+  }
   await accoda(proposteMovimenti(movs, contoBanca, "agente", name, p => p.anomalie.push("Movimento letto dall'agente: verificalo")));
 }
 async function agenteConti() {
