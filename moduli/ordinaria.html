@@ -1497,15 +1497,16 @@ function trovaAnag(tipo, { piva, cf, nome }) {
 }
 
 /* ---------- partite ---------- */
-function abbinatoA(docId, conCoda) {
+function abbinatoA(docId, conCoda, escludi) {
   let s = 0;
-  for (const r of tutteRegs()) { for (const a of (r.abbinamenti || [])) if (a.regId === docId) s += Number(a.importo) || 0; if (r.id === docId) for (const i of r.incassi || []) s += Number(i.importo) || 0; }
-  if (conCoda) for (const q of S.coda) for (const a of (q.reg.abbinamenti || [])) if (a.regId === docId) s += Number(a.importo) || 0;
+  for (const r of tutteRegs()) { if (r.id !== escludi) for (const a of (r.abbinamenti || [])) if (a.regId === docId) s += Number(a.importo) || 0; if (r.id === docId) for (const i of r.incassi || []) s += Number(i.importo) || 0; }
+  if (conCoda) for (const q of S.coda) { if (q.reg.id === escludi) continue; for (const a of (q.reg.abbinamenti || [])) if (a.regId === docId) s += Number(a.importo) || 0; }
   return r2(s);
 }
-function partiteAperte(tipo, anagId, conCoda) {
-  return tutteRegs().filter(r => r.partita && r.partita.tipo === tipo && (!anagId || r.anagId === anagId))
-    .map(r => ({ r, residuo: r2(r.partita.totale - abbinatoA(r.id, conCoda)) })).filter(x => Math.abs(x.residuo) >= 0.01)
+// escludi: id di una registrazione da ignorare come fonte di abbinamenti (per non contare, nel proprio editor, il proprio abbinamento ancora da confermare)
+function partiteAperte(tipo, anagId, conCoda, escludi) {
+  return tutteRegs().filter(r => r.partita && r.partita.tipo === tipo && (!anagId || r.anagId === anagId) && r.id !== escludi)
+    .map(r => ({ r, residuo: r2(r.partita.totale - abbinatoA(r.id, conCoda, escludi)) })).filter(x => Math.abs(x.residuo) >= 0.01)
     .sort((a, b) => String(a.r.dataDoc).localeCompare(String(b.r.dataDoc)));
 }
 
@@ -2465,8 +2466,8 @@ function editorHtml(reg, nuovoNome) {
       <td><button type="button" class="btn small" data-act="del-riga" aria-label="Elimina riga">Elimina</button></td></tr>`;
   }).join("");
   const tipoContro = tipoControparte(reg);
-  const partiteBox = reg.anagId && tipoContro ? (() => {
-    const aperte = partiteAperte(tipoContro, reg.anagId, true).map(x => ({ ...x, scad: scadDi(x.r) }));
+  const partiteBox = !reg.partita && reg.anagId && tipoContro ? (() => {
+    const aperte = partiteAperte(tipoContro, reg.anagId, true, reg.id).map(x => ({ ...x, scad: scadDi(x.r) }));
     if (!aperte.length) return `<p class="hint">Nessuna partita aperta per ${esc(reg.anagNome || "questo nominativo")}.</p>`;
     const tot = importoContro(reg, tipoContro), abb = r2((reg.abbinamenti || []).reduce((s, a) => s + (Number(a.importo) || 0), 0));
     return `<h3>Partite aperte di ${esc(reg.anagNome || "")}</h3><p class="hint">Seleziona a quali fatture si riferisce questo movimento: la selezione aggiorna gli abbinamenti.</p><div class="tbl-wrap"><table><thead><tr><th></th><th>Scadenza</th><th>Documento</th><th class="num">Residuo</th></tr></thead><tbody>${aperte.map(({ r, residuo, scad }) => {
@@ -2525,7 +2526,7 @@ function collegaEditor(box, reg, onChange) {
     if (tr.dataset.partId != null) {
       if (!el.matches("[data-part-sel]")) return;
       const scelti = new Set([...box.querySelectorAll("[data-part-sel]:checked")].map(c => c.closest("tr").dataset.partId));
-      const tipo = tipoControparte(reg), aperte = partiteAperte(tipo, reg.anagId, true).map(x => ({ ...x, scad: scadDi(x.r) }));
+      const tipo = tipoControparte(reg), aperte = partiteAperte(tipo, reg.anagId, true, reg.id).map(x => ({ ...x, scad: scadDi(x.r) }));
       const { out } = allocaFifo(aperte.filter(x => scelti.has(x.r.id)), importoContro(reg, tipo));
       reg.abbinamenti = out.map(o => ({ regId: o.x.r.id, importo: r2(o.imp) }));
       return ridisegna();
