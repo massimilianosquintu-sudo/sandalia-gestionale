@@ -707,7 +707,7 @@ function lsLoad() { try { const d = JSON.parse(localStorage.getItem(LS)); return
 function lsSave(d) { try { localStorage.setItem(LS, JSON.stringify(d)); } catch {} }
 function localRefresh() {
   const d = lsLoad();
-  S.clienti = d.clienti.slice().sort((a, b) => a.denominazione.localeCompare(b.denominazione, "it"));
+  S.clienti = d.clienti.slice().sort((a, b) => a.denominazione.localeCompare(b.denominazione, "it")); S.clientiOk = true;
   if (!clienteCorrente()) S.clienteId = S.clienti[0]?.id || null;
   S.regs = d.regs.filter(r => r.clienteId === S.clienteId && r.anno === S.anno);
   renderAll();
@@ -744,7 +744,7 @@ const store = {
 };
 function subClienti() {
   S.unsubCli = S.db.collection("clienti").onSnapshot(snap => {
-    S.clienti = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.denominazione).localeCompare(String(b.denominazione), "it"));
+    S.clienti = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.denominazione).localeCompare(String(b.denominazione), "it")); S.clientiOk = true;
     if (!clienteCorrente()) { S.clienteId = S.clienti[0]?.id || null; subRegs(); }
     renderAll();
   }, () => { setNotice("Archivio non raggiungibile. Ricarica la pagina."); });
@@ -3203,14 +3203,17 @@ html.stampa-pdf .solo-stampa.st-attiva{display:block!important;position:absolute
 
   /* selezione del cliente dal portale (cliente attivo) */
   const pulisci = s => String(s || "").toUpperCase().replace(/\s/g, "");
+  /* cliente attivo del portale: id se selezionato, false se non c'è, null se l'archivio non è ancora caricato; tra doppioni si sceglie il più vecchio */
   window.portaleSeleziona = function (rif) {
-    if (!S.clienti || !S.clienti.length) return false;
+    if (!S.clientiOk) return null;
     const cf = pulisci(rif.cf), pi = soloCifre(rif.piva || "");
-    const c = S.clienti.find(x => rif.forfId && x.id === rif.forfId)
-      || S.clienti.find(x => (cf && pulisci(x.cf) === cf) || (pi && soloCifre(x.piva) === pi));
+    const perCodice = S.clienti.filter(x => (cf && pulisci(x.cf) === cf) || (pi && soloCifre(x.piva) === pi));
+    const vecchio = l => l.slice().sort((a, b) => String(a.creato || "").localeCompare(String(b.creato || "")))[0];
+    const conRif = rif.forfId ? S.clienti.find(x => x.id === rif.forfId) : null;
+    const c = perCodice.length > 1 ? vecchio(perCodice) : (conRif || perCodice[0] || null);
     if (!c) return false;
     if (S.clienteId !== c.id) { S.clienteId = c.id; S.coda = []; S.selCoda.clear(); S.selReg.clear(); S.regoleNuove = {}; S.editNuovo = false; S._forzaForm = true; subRegs(); }
-    return true;
+    return c.id;
   };
   window.portaleAggiorna = function () { if (!S.db) localRefresh(); };
 
