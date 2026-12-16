@@ -5428,6 +5428,8 @@ const DESC_TRIB = { "1001": "Ritenute su retribuzioni", "1002": "Ritenute su emo
   AF: "Contributi IVS artigiani · fissi", AP: "Contributi IVS artigiani · eccedenti il minimale", CF: "Contributi IVS commercianti · fissi", CP: "Contributi IVS commercianti · eccedenti il minimale" };
 function descTributo(r) {
   const c = String(r.cod || "").toUpperCase();
+  if (r.sez === "inail") return `Premi INAIL${r.ditta ? " · ditta " + r.ditta : ""}`;
+  if (r.sez === "enti") return `Contributi ${r.ente === "0001" ? "INPS ex ENPALS" : r.ente === "0003" ? "INPS ex INPDAP" : "altro ente previdenziale" + (r.ente ? " " + r.ente : "")} · causale ${c || "?"}`;
   if (DESC_TRIB[c]) return DESC_TRIB[c];
   if (/^60(0[1-9]|1[0-2])$/.test(c)) return `IVA ${MESI[Number(c.slice(2)) - 1].toLowerCase()}`;
   if (/^603[1-4]$/.test(c)) return `IVA ${c.slice(3)}° trimestre`;
@@ -5439,7 +5441,9 @@ function contoTributo(r) {
   const az = aziendaCorrente(), c = String(r.cod || "").toUpperCase(), pers = ["DI", "SNC", "SAS", "SS"].includes(az?.forma);
   const prel = az?.forma === "DI" ? "23.01.37" : "23.01.35";
   let k = "";
-  if (r.sez === "inps") k = /^(DM10|RC01)$/.test(c) ? K2.inps : /^(C10|CXX|P10|PXX)$/.test(c) ? "37.01.03" : /^(AF|AP|CF|CP|AFI|CFI|API|CPI)$/.test(c) && pers ? prel : "";
+  if (r.sez === "inail") k = K2.inail;
+  else if (r.sez === "enti") k = "37.01.51";
+  else if (r.sez === "inps") k = /^(DM10|RC01)$/.test(c) ? K2.inps : /^(C10|CXX|P10|PXX)$/.test(c) ? "37.01.03" : /^(AF|AP|CF|CP|AFI|CFI|API|CPI)$/.test(c) && pers ? prel : "";
   else if (/^60(0[1-9]|1[0-2])$|^603[1-4]$|^6099$|^6013$|^6035$|^6036$|^6037$|^6038$/.test(c)) k = K2.liqIva;
   else if (/^(1001|1002|1004|1012|1627|1631|1655|1669|1671)$/.test(c)) k = K2.ritDip;
   else if (c === "1040") k = K.ritAut;
@@ -5509,7 +5513,7 @@ function renderF24() {
     const ttl = `${g.ext ? (g.ext.fonte === "f24" ? "Delega dal Modello F24 · " : "Delega inserita a mano · ") : ""}Scadenza ${new Date(g.scad + "T12:00:00").toLocaleDateString("it-IT", { weekday: "long" })} ${itDate(g.scad)}`;
     return `<div class="f24-g" data-f24="${g.gid}"><div class="row"><h3>${esc(ttl)}</h3>${st}<span class="spacer"></span><strong class="mono">${num(g.tot)} €</strong></div>
       <div class="tbl-wrap"><table><thead><tr><th>Sezione</th><th>Codice</th><th>Riferimento</th><th>Descrizione</th><th class="num">Importo</th><th>Conto</th><th>Stato</th></tr></thead><tbody>
-      ${g.voci.map(v => `<tr><td>${{ erario: "Erario", inps: "INPS", regioni: "Regioni", imu: "Tributi locali" }[v.sez]}</td><td class="mono">${esc(v.cod)}</td><td class="mono">${esc(v.sez === "inps" ? `${v.da} · matr. ${v.matr || "?"}` : v.sez === "regioni" ? `reg. ${v.reg || "?"} · ${v.anno}` : v.sez === "imu" ? `${v.ente || "?"} · ${v.anno}` : v.anno)}</td>
+      ${g.voci.map(v => `<tr><td>${{ erario: "Erario", inps: "INPS", regioni: "Regioni", imu: "Tributi locali", inail: "INAIL", enti: "Altri enti" }[v.sez]}</td><td class="mono">${esc(v.cod)}</td><td class="mono">${esc(v.sez === "inail" ? `ditta ${v.ditta || "?"}${v.cc ? "/" + v.cc : ""} · rif. ${v.nrif || "?"}` : v.sez === "enti" ? `ente ${v.ente || "?"} · ${[v.da, v.a].filter(Boolean).join("-")}` : v.sez === "inps" ? `${v.da} · matr. ${v.matr || "?"}` : v.sez === "regioni" ? `reg. ${v.reg || "?"} · ${v.anno}` : v.sez === "imu" ? `${v.ente || "?"} · ${v.anno}` : v.anno)}</td>
         <td>${esc(v.desc)}${v.completa ? `<div class="sub" style="color:var(--ochre)">Da completare: ${esc(v.completa)} (scheda Paghe)</div>` : ""}</td><td class="num">${v.imp < 0 ? num(-v.imp) + " cr." : num(v.imp)}</td><td class="mono">${v.conto ? esc(v.conto) : `<span class="pill bassa">da scegliere</span>`}</td><td>${v.vreg ? `<span class="pill alta">versata</span>` : ""}</td></tr>`).join("")}
       </tbody></table></div>
       ${g.versata ? "" : `<div class="row"><label class="fld" for="f24-d-${g.gid}">Data del versamento<input type="date" id="f24-d-${g.gid}" value="${g.scad < t ? t : g.scad}"></label>
@@ -5545,9 +5549,10 @@ async function assicuraGiroconti(chiavi) {
 }
 function payloadF24(g) {
   const az = aziendaCorrente();
-  const righe = g.daVers.filter(v => v.imp > 0).map(v => { const r = { sez: v.sez, cod: v.cod, desc: v.desc, imp: v.imp, anno: v.anno, rat: v.rat || "", scad: "saldo" };
+  const righe = g.daVers.filter(v => v.imp > 0 && v.sez !== "inail" && v.sez !== "enti").map(v => { const r = { sez: v.sez, cod: v.cod, desc: v.desc, imp: v.imp, anno: v.anno, rat: v.rat || "", scad: "saldo" };
     if (v.sez === "regioni") r.reg = v.reg; if (v.sez === "imu") Object.assign(r, { ente: v.ente, sal: true }); if (v.sez === "inps") Object.assign(r, { caus: v.caus, sede: v.sede, matr: v.matr, da: v.da, a: v.a }); return r; });
   const avvisi = [...new Set(g.daVers.filter(v => v.completa).map(v => `Completa ${v.completa} nella scheda Paghe della Contabilità Ordinaria.`))];
+  if (g.daVers.some(v => v.sez === "inail" || v.sez === "enti")) avvisi.push("Le righe INAIL e degli altri enti si completano nella sezione «Altri enti previdenziali e assicurativi» del Modello F24.");
   if (g.daVers.some(v => v.imp < 0)) avvisi.push("Le righe a credito (compensazioni) della delega si inseriscono a mano nel Modello F24.");
   return { app: "ord", modello: "Contabilità Ordinaria", anno: String(S.anno), contrib: { cf: String(az.cf || az.piva || "").toUpperCase(), cognome: az.denominazione || "", nome: "" },
     noMagg: true, noAcc2: true, crediti: [], avvisi, etichetta: `Versamenti del ${itDate(g.scad)}`, scadenze: { saldo: g.scad, acc2: g.scad }, scadNota: `Delega con scadenza ${itDate(g.scad)} preparata dalla contabilità.`, righe };
@@ -5555,14 +5560,14 @@ function payloadF24(g) {
 $("#f24-filtro").addEventListener("change", renderF24);
 /* Nuovo F24: delega inserita a mano (o modifica di una delega arrivata dal Modello F24) */
 let nf = null;
-const SEZ_F24 = { erario: "Erario", inps: "INPS", regioni: "Regioni", imu: "IMU e tributi locali" };
+const SEZ_F24 = { erario: "Erario", inps: "INPS", regioni: "Regioni", imu: "IMU e tributi locali", inail: "INAIL", enti: "Altri enti previdenziali" };
 function apriFormF24(d) {
   if (!aziendaCorrente()) { log("F24", "Seleziona o crea un'azienda", "err"); return; }
   nf = d ? JSON.parse(JSON.stringify(d)) : { id: "", fonte: "manuale", scad: today(), righe: [{ sez: "erario", cod: "", rif: "", anno: String(S.anno), deb: "", cred: "", conto: "" }] };
   renderFormF24(); $("#f24-form").hidden = false; $("#f24-form").scrollIntoView({ block: "nearest" });
 }
 function chiudiFormF24() { nf = null; $("#f24-form").hidden = true; $("#f24-form").innerHTML = ""; }
-const rifRiga = r => r.rif ?? (r.sez === "inps" ? [r.sede, r.matr].filter(Boolean).join(" ") : r.sez === "regioni" ? r.reg || r.rat || "" : r.sez === "imu" ? r.ente || "" : r.rat || "");
+const rifRiga = r => r.rif ?? (r.sez === "inail" ? r.ditta || "" : r.sez === "enti" ? r.ente || "" : r.sez === "inps" ? [r.sede, r.matr].filter(Boolean).join(" ") : r.sez === "regioni" ? r.reg || r.rat || "" : r.sez === "imu" ? r.ente || "" : r.rat || "");
 const annoRiga = r => r.sez === "inps" ? [r.da, r.a].filter(Boolean).join("-") : r.anno || "";
 function leggiFormF24() {
   if (!nf) return;
@@ -5605,7 +5610,7 @@ $("#f24-form").addEventListener("click", async e => {
   const male = righe.find(r => r.conto && !contoOk(r.conto)); if (male) { log("F24", `Il conto ${male.conto} non è un sottoconto valido`, "err"); return; }
   const az = aziendaCorrente(), R = { ...(az.f24Ricevute || {}) }, id = nf.id || uid();
   const pul = righe.map(r => { const o = { sez: r.sez, cod: r.cod, rif: r.rif, anno: r.anno, deb: Number(r.deb) || 0, cred: Number(r.cred) || 0, conto: r.conto, desc: r.desc };
-    if (r.sez === "erario") o.rat = r.rif; if (r.sez === "regioni") o.reg = r.rif; if (r.sez === "imu") o.ente = r.rif; if (r.sez === "inps") { o.caus = r.cod; const p = String(r.anno || "").split("-"); o.da = p[0] || ""; o.a = p[1] || p[0] || ""; } return o; });
+    if (r.sez === "erario") o.rat = r.rif; if (r.sez === "regioni") o.reg = r.rif; if (r.sez === "imu") o.ente = r.rif; if (r.sez === "inail") { o.ditta = r.rif; o.caus = r.cod; } if (r.sez === "enti") o.ente = r.rif; if (r.sez === "inps") { o.caus = r.cod; const p = String(r.anno || "").split("-"); o.da = p[0] || ""; o.a = p[1] || p[0] || ""; } return o; });
   R[id] = { ...(R[id] || {}), id, fonte: nf.fonte || "manuale", scad: nf.scad, anno: nf.anno || S.anno, righe: pul, aggiornata: new Date().toISOString() };
   try { await salvaAzienda({ f24Ricevute: R }); log("F24", `Delega con scadenza ${itDate(nf.scad)} salvata: ${pul.length} ${pul.length === 1 ? "riga" : "righe"}`, "ok"); chiudiFormF24(); renderF24(); }
   catch (er) { log("F24", "Salvataggio non riuscito: " + (er.message || er), "err"); }
