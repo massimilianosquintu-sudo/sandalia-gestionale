@@ -332,7 +332,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
           <div class="formats"><span>XLSX</span><span>XLS</span><span>CSV ;</span><span>PDF</span></div>
         </div>
         <input type="file" id="in-banca" multiple hidden accept=".xlsx,.xls,.ods,.csv,.txt,.pdf">
-        <p class="note">Il file Excel può essere l'esportazione della banca, con colonne Data, Descrizione e Dare/Avere, Addebiti/Accrediti o Importo con segno, oppure il file a quattro colonne per Blustring: data, causale (30 incasso da cliente, 90 altro accredito, 10 pagamento a fornitore, 80 altro addebito), nominativo o descrizione, importo con segno. Incassi e pagamenti vengono abbinati alle fatture aperte.</p>
+        <p class="note">Il file Excel può essere l'esportazione della banca, con colonne Data, Descrizione e Dare/Avere, Addebiti/Accrediti o Importo con segno, oppure il file a quattro colonne per Blustring: data, causale (30 incasso da cliente, 90 altro accredito, 10 pagamento a fornitore, 80 altro addebito), nominativo o descrizione, importo con segno. Di ogni movimento si legge tutta la descrizione dell'operazione: la controparte (ordinante o beneficiario, anche quando paga per conto di altri), la partita IVA o il codice fiscale e i numeri di fattura citati. Incassi e pagamenti chiudono le scadenze dei clienti e fornitori indicate o compatibili, anche più fatture con un solo bonifico o una fattura in parte, con l'eventuale ritenuta; i pagamenti a terzi chiudono il debito verso di loro (Cassa Edile, amministratori, collaboratori, personale, fondi pensione, carte di credito, Agente della riscossione, soci). Con il PDF l'agente riceve anche le partite aperte, il piano dei conti con i saldi e le scelte fatte in passato per movimenti simili. Controlla sempre le proposte prima di registrarle.</p>
       </div>
     </div>
 
@@ -2046,58 +2046,264 @@ async function leggiExcelBanca(f) {
   const primo = wb.Sheets[wb.SheetNames[0]];
   return { movs: [], csv: primo ? window.XLSX.utils.sheet_to_csv(primo, { FS: ";" }) : "" };
 }
+/* ---------- estratto conto: controparti, scadenze e conti dei terzi ---------- */
+const normTesto = s => String(s || "").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Z0-9]+/g, " ").trim();
+/* primo sottoconto del piano (anche personalizzato) con la descrizione indicata; altrimenti il codice standard */
+function contoPerDescr(re, std, tipo) {
+  if (std && contoOk(std) && re.test(conto(std)?.d || "")) return std;
+  const piano = [...PDC.values(), ...contiAzienda(aziendaCorrente()).values()];
+  const x = piano.find(x => x.leaf && !x.eliminato && (!tipo || x.t === tipo) && re.test(x.d || ""));
+  return x ? x.c : (std && contoOk(std) ? std : "");
+}
+/* soggetti terzi che non sono clienti o fornitori: il pagamento chiude il debito (o il credito) verso di loro */
+const REGOLE_TERZI = [
+  [/edil ?cassa|cassa edile|c\.? ?edile|cassa edil/, /cassa edile/i, "37.01.99", "Debiti verso la Cassa Edile"],
+  [/enasarco/, /^enasarco$/i, "37.01.09", "Debiti verso ENASARCO"],
+  [/\binail\b/, /^inail dipendenti/i, "37.01.05", "Debiti verso INAIL"],
+  [/fondo pension|previdenza complementare|\bfon\.? ?te\b|\bcometa\b|fondapi|prevedi\b/, /previdenza complementare/i, "37.01.19", "Debiti verso fondi di previdenza complementare"],
+  [/amministrator|\bamm\.? ?re\b|\bc\.?d\.?a\.?\b|consiglier/, /^debiti v\/amministratori/i, "39.05.03", "Compenso amministratore: chiude il debito verso gli amministratori"],
+  [/sindac[oi] (effettiv|revisor)|collegio sindacale|revisore legale/, /^debiti v\/collaboratori/i, "39.05.05", "Compenso a sindaci o revisore: chiude il debito"],
+  [/co\.? ?co\.? ?co|collaborator/, /^debiti v\/collaboratori/i, "39.05.05", "Compenso a collaboratore: chiude il debito"],
+  [/\btfr\b|trattamento di fine rapporto|liquidazione (del |al )?(dipendent|personale)/, /^personale c\/liquidazione/i, "39.07.05", "TFR liquidato al dipendente"],
+  [/nota spese|rimborso spese (a |al )?(dipendent|personale)|trasferta/, /^personale c\/nota spese/i, "39.07.03", "Rimborso nota spese al personale"],
+  [/pignorament|cessione (del )?quinto/, /pignoramenti/i, "39.07.91", "Trattenute su retribuzioni versate a terzi"],
+  [/stipend|retribuz|cedolin|emolument|mensilita|tredicesim|quattordicesim|salari|busta paga/, /^personale c\/retribuzioni$/i, "39.07.01", "Pagamento retribuzioni: chiude il debito verso il personale"],
+  [/sindacat|quote sindacali/, /^sindacati c\/ritenute/i, "39.05.07", "Quote sindacali trattenute"],
+  [/carta di credito|estratto (conto )?carta|saldo carta|addebito carta|american express|\bamex\b|\bnexi\b|cartasi|diners/, /carte di credito|em\.car\.cred/i, "39.05.19", "Addebito riepilogativo della carta di credito"],
+  [/agenzia (delle )?entrate.?riscossione|\bader\b|equitalia|cartell[ae] esattorial|rottamazione/, /agenzia riscossione/i, "35.07.97", "Pagamento all'Agente della riscossione"],
+  [/dividend|distribuzione (degli )?utili|utili ai soci/, /^soci c\/utili/i, "39.09.03", "Utili distribuiti ai soci"],
+  [/finanziament\w* (dei |del |da )?soc|versament\w* (in conto )?soc|socio c\/finanz/, /^soci c\/finanziamento infruttifero/i, "31.03.15", "Finanziamento dei soci"],
+  [/prelev\w* (del |dei )?(soci|titolare)|prelevamento utili|giroconto (al |a )?titolare/, null, "", "Prelevamento dei soci o del titolare"],
+  [/diritto annuale|camera di commercio|\bcciaa\b/, /^debiti vs cciaa/i, "39.05.91", "Debito verso la Camera di commercio"]
+];
+function regolaTerzi(testo, importo) {
+  const t = String(testo || "").toLowerCase();
+  if (/\bf24\b|\bdelega|\bmodello f24|\btributi/.test(t)) return null;   // i versamenti con F24 hanno il loro trattamento
+  for (const [re, reConto, std, motivo] of REGOLE_TERZI) {
+    if (!re.test(t)) continue;
+    if (/prelevamento/i.test(motivo)) {
+      const di = aziendaCorrente()?.forma === "DI";
+      return [contoPerDescr(di ? /^titolare c\/prelevamenti/i : /^soci c\/prelevamenti/i, di ? "23.01.37" : "23.01.35", "P"), motivo];
+    }
+    if (/finanziamento dei soci/i.test(motivo) && importo < 0) return [contoPerDescr(reConto, std, "P"), "Rimborso del finanziamento ai soci"];
+    return [contoPerDescr(reConto, std), motivo];
+  }
+  return null;
+}
 function regoleBanca(descr, importo) {
   const t = String(descr || "").toLowerCase();
-  if (/commission|competenze|spese (di )?tenuta|canone (mensile )?(conto|c\/c)|spese bancarie|costo bonifico|spese invio/.test(t)) return [K.commBanca, "Spese e commissioni bancarie"];
+  if (/commission|competenze|spese (di )?tenuta|canone (mensile )?(conto|c\/c)|spese bancarie|costo bonifico|spese invio/.test(t) && !/stipend|edil|amministrat|fattur/.test(t)) return [K.commBanca, "Spese e commissioni bancarie"];
   if (/imposta di bollo|bollo (e\/c|estratto|conto)/.test(t)) return [K.bolloCosto, "Imposta di bollo sul conto"];
-  if (/interess/.test(t)) return importo > 0 ? [foglia(K.intAtt), "Interessi attivi"] : [K.intPass, "Interessi passivi"];
-  if (/f24|delega|agenzia (delle )?entrate|tribut/.test(t)) return ["", "Versamento F24: indicare i conti dei tributi pagati"];
-  if (/stipend|emolument|retribuz|cedolin/.test(t)) return [K.stipendi, "Pagamento retribuzioni"];
+  if (/\bf24\b|\bdelega|agenzia (delle )?entrate(?!.?riscossione)|\btribut/.test(t)) return ["", "Versamento F24: indicare i conti dei tributi pagati"];
+  const terzi = regolaTerzi(t, importo); if (terzi && terzi[0]) return terzi;
+  if (/interess/.test(t) && !/mora|fattur/.test(t)) return importo > 0 ? [foglia(K.intAtt), "Interessi attivi"] : [K.intPass, "Interessi passivi"];
   if (/prelev.*(contant|atm|bancomat)|prelievo/.test(t)) return [K.cassa, "Prelievo di contanti in cassa"];
   if (/versamento contant/.test(t)) return [K.cassa, "Versamento di contanti dalla cassa"];
   return ["", ""];
 }
+/* numero di fattura citato nella descrizione del movimento o nei riferimenti letti dall'agente */
+function numeriDoc(x) {
+  let n = (String(x || "").match(/\d+/g) || []).map(y => y.replace(/^0+/, "") || "0");
+  if (n.length > 1 && /^20\d\d$/.test(n[0])) n = [n[1], n[0], ...n.slice(2)];   // 2026/12 → numero 12 dell'anno 2026
+  return n;
+}
+function docCitato(numDoc, testo, rif) {
+  const n = normTesto(numDoc); if (!n || !/\d/.test(n)) return false;
+  const T = " " + normTesto(testo) + " ", R = (rif || []).map(normTesto).filter(Boolean);
+  if (R.some(x => x.replace(/ /g, "") === n.replace(/ /g, ""))) return true;
+  if (n.length >= 4 && /[^0-9]/.test(n) && T.includes(" " + n + " ")) return true;   // numero con barra, lettere o anno (12/2026, FPR 12/26)
+  const [core, anno] = numeriDoc(numDoc); if (!core) return false;
+  const annoOk = a => !anno || !a || a === anno || a === anno.slice(-2) || anno === a.slice(-2);
+  if (R.some(x => { const [c, a] = numeriDoc(x); return c === core && annoOk(a); })) return true;
+  // "FATT. 45 E 46", "FT 12/2026, 13/2026", "FATTURE N. 7-8": elenco di numeri dopo l'indicazione del documento
+  const W = T.trim().split(" ");
+  for (let i = 0; i < W.length; i++) {
+    if (!/^(FATTURA|FATTURE|FATT|FT|FAT|FTT|FTR|FATTT|DOC|DOCUMENTO|DOCUMENTI|NR|NUM|N)$/.test(W[i])) continue;
+    const nums = [];
+    for (let k = i + 1; k < W.length && k < i + 16; k++) { if (/^\d+$/.test(W[k])) nums.push(W[k].replace(/^0+/, "") || "0"); else if (!/^(E|ED|N|NR|NUM|DEL|DELLA|FT|FATT)$/.test(W[k])) break; }
+    for (let k = 0; k < nums.length; k++) if (nums[k] === core) { const a = nums[k + 1]; if (annoOk(a && (a.length === 4 || (a.length === 2 && anno)) ? a : "")) return true; }
+  }
+  return false;
+}
+/* anagrafica del movimento: indicata dall'agente, poi partita IVA o codice fiscale nella descrizione, poi nome */
+function anagDelMovimento(m, tipo) {
+  const ok = a => a && (!tipo || a.tipo === tipo);
+  if (m.anagId) { const a = S.anag.find(a => a.id === m.anagId); if (a) return a; }
+  const testo = `${m.nome || ""} ${m.descr || ""}`;
+  const piva = soloCifre(m.piva || ""), cfs = (testo.toUpperCase().match(/\b[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]\b/g) || []).concat(m.cf ? [String(m.cf).toUpperCase()] : []);
+  const pive = [...new Set([piva, ...(testo.match(/\b\d{11}\b/g) || [])].filter(Boolean))];
+  const perCod = S.anag.find(a => ok(a) && ((a.piva && pive.includes(soloCifre(a.piva))) || (a.cf && cfs.includes(String(a.cf).toUpperCase()))));
+  if (perCod) return perCod;
+  const best = S.anag.filter(ok).map(a => [a, Math.max(simile(a.denominazione, m.nome), m.descr ? simile(a.denominazione, m.descr) * 0.9 : 0)]).filter(x => x[1] >= 0.5).sort((a, b) => b[1] - a[1]);
+  return best[0]?.[0] || null;
+}
+/* combinazione di partite della stessa controparte che dà l'importo (con o senza le ritenute) */
+function combinaPartite(lista, A) {
+  const L = lista.slice(0, 14), n = L.length; let best = null;
+  for (let mask = 1; mask < (1 << n); mask++) {
+    let s = 0, net = 0, k = 0;
+    for (let i = 0; i < n; i++) if (mask & (1 << i)) { s += L[i].residuo; net += L[i].residuo - (Math.abs(L[i].residuo - L[i].r.partita.totale) < 0.01 ? (L[i].r.partita.ritenuta || 0) : 0); k++; }
+    if (Math.abs(r2(s) - A) < 0.01 || Math.abs(r2(net) - A) < 0.01) { if (!best || k < best.k) best = { mask, k }; }
+  }
+  return best ? L.filter((_, i) => best.mask & (1 << i)) : null;
+}
+/* registrazione di incasso o pagamento che chiude una o più partite (anche di clienti e fornitori insieme) */
+function regDaPartite(reg, sel, m, contoBanca, anagAcconto) {
+  const entrata = m.importo > 0, A = Math.abs(m.importo), anomalie = [], note = [];
+  let quote = sel.map(s => ({ x: s.x, v: r2(s.v) }));
+  const effetto = () => r2(quote.reduce((t, q) => t + (q.x.r.partita.tipo === "C" ? q.v : -q.v), 0) * (entrata ? 1 : -1));
+  let rit = 0, diff = r2(effetto() - A);
+  if (diff > 0.005) {
+    const ritPot = r2(quote.filter(q => Math.abs(q.v - q.x.residuo) < 0.01 && Math.abs(q.x.residuo - q.x.r.partita.totale) < 0.01).reduce((t, q) => t + (q.x.r.partita.ritenuta || 0), 0));
+    if (ritPot && Math.abs(diff - ritPot) < 0.01) rit = ritPot;
+    else {
+      // pagamento parziale: si riducono le quote a partire dal documento più recente
+      for (const q of [...quote].sort((a, b) => String(b.x.r.dataDoc).localeCompare(String(a.x.r.dataDoc)))) {
+        if (diff <= 0.005) break; if (q.v <= 0) continue;
+        const t = r2(Math.min(q.v, diff)); q.v = r2(q.v - t); diff = r2(diff - t);
+      }
+      quote = quote.filter(q => Math.abs(q.v) >= 0.01);
+      anomalie.push("Importo inferiore al residuo delle partite: chiusura parziale");
+    }
+  }
+  const acconto = r2(A - effetto() + rit);
+  const perAn = new Map();
+  for (const q of quote) { const k = `${q.x.r.partita.tipo}|${q.x.r.anagId || ""}`; perAn.set(k, r2((perAn.get(k) || 0) + q.v)); }
+  const docs = quote.map(q => q.x.r), nomi = [...new Set(docs.map(d => d.anagNome).filter(Boolean))];
+  reg.causale = entrata ? "INC" : "PAG";
+  reg.anagId = new Set(docs.map(d => d.anagId)).size === 1 ? docs[0].anagId : (anagAcconto?.id || null);
+  reg.anagNome = nomi.length === 1 ? nomi[0] : nomi.join(", ");
+  reg.descr = `${entrata ? "Incasso" : "Pagamento"} ${docs.length === 1 ? (docs[0].numDoc ? `fatt. ${docs[0].numDoc} del ${itDate(docs[0].dataDoc)}` : "") : `${docs.length} documenti (${docs.map(d => d.numDoc).filter(Boolean).join(", ")})`} · ${reg.anagNome}`.replace(/\s+·/, " ·");
+  if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); if (rit) reg.righe.push(riga(K.ritSubite, rit, 0)); }
+  for (const [k, v] of perAn) {
+    const [t, an] = k.split("|"), c = t === "C" ? K.clienti : K.fornitori;
+    if (t === "C") reg.righe.push(v >= 0 ? riga(c, 0, v, { anagId: an }) : riga(c, -v, 0, { anagId: an }));
+    else reg.righe.push(v >= 0 ? riga(c, v, 0, { anagId: an }) : riga(c, 0, -v, { anagId: an }));
+  }
+  if (Math.abs(acconto) >= 0.01) {
+    const an = anagAcconto || S.anag.find(a => a.id === docs[0]?.anagId), t = an?.tipo || (entrata ? "C" : "F");
+    const c = t === "C" ? K.clienti : K.fornitori, v = entrata ? acconto : -acconto;   // v > 0: diminuisce il credito verso il cliente / aumenta l'anticipo al fornitore
+    if (t === "C") reg.righe.push(v >= 0 ? riga(c, 0, v, { anagId: an?.id }) : riga(c, -v, 0, { anagId: an?.id }));
+    else reg.righe.push(v >= 0 ? riga(c, 0, v, { anagId: an?.id }) : riga(c, -v, 0, { anagId: an?.id }));
+    if (acconto > 0) anomalie.push(`Importo superiore alle partite abbinate: ${num(acconto)} € restano come acconto${an ? ` di ${an.denominazione}` : ""}`);
+  }
+  if (!entrata) { reg.righe.push(riga(contoBanca, 0, A)); if (rit) reg.righe.push(riga(K.ritAut, 0, rit)); }
+  reg.abbinamenti = quote.map(q => ({ regId: q.x.r.id, importo: r2(q.v) }));
+  if (rit) note.push(`Ritenuta d'acconto ${num(rit)} €`);
+  if (docs.length > 1) note.push(`Partite chiuse: ${docs.map(d => `${d.numDoc || "s.n."} (${d.anagNome || ""})`).join("; ")}`);
+  return { anomalie, note };
+}
 function propostaMovimento(m, contoBanca, fonte, file) {
-  const entrata = m.importo > 0, A = Math.abs(m.importo);
-  const reg = { id: uid(), causale: "GEN", dataReg: m.data, dataDoc: m.data, numDoc: "", descr: m.descr || m.nome, righe: [], iva: [], fonte, file, mov: { conto: contoBanca, data: m.data, importo: m.importo, descr: m.descr || m.nome } };
+  const entrata = m.importo > 0, A = Math.abs(m.importo), tipo = entrata ? "C" : "F";
+  const testo = [m.nome, m.descr && m.descr !== m.nome ? m.descr : ""].filter(Boolean).join(" · ");
+  const reg = { id: uid(), causale: "GEN", dataReg: m.data, dataDoc: m.data, numDoc: "", descr: testo.slice(0, 200), righe: [], iva: [], fonte, file, mov: { conto: contoBanca, data: m.data, importo: m.importo, descr: testo } };
   const anomalie = [], note = [];
-  const tipo = entrata ? "C" : "F";
-  const daAnag = ["30", "10"].includes(String(m.causale)) || true;
-  let match = null;
-  if (daAnag) {
-    const cands = partiteAperte(tipo, null, true).map(x => ({ ...x, sim: simile(x.r.anagNome || "", m.nome), netto: r2(x.residuo - (x.r.partita.ritenuta || 0)) }));
-    const perImporto = cands.filter(x => Math.abs(Math.abs(x.residuo) - A) < 0.01 || (x.r.partita.ritenuta && Math.abs(Math.abs(x.netto) - A) < 0.01));
-    const conNome = perImporto.filter(x => x.sim >= 0.5);
-    match = conNome[0] || (perImporto.length === 1 && ["30", "10"].includes(String(m.causale)) ? perImporto[0] : null);
-    if (match && !conNome.length) anomalie.push("Abbinamento solo per importo: verificare il nominativo");
+  if (m.ruolo && m.nome) note.push(`Controparte: ${m.nome} (${m.ruolo})`);
+  if ((m.rif || []).length) note.push(`Riferimenti: ${m.rif.join(", ")}`);
+  if (m.motivo) note.push(`Agente: ${String(m.motivo).slice(0, 200)}`);
+  const esito = (r, conf) => ({ reg, anomalie: [...anomalie, ...r.anomalie], note: [...note, ...r.note], conf: r.anomalie.length && conf === "certa" ? "alta" : conf });
+  const aperteC = partiteAperte("C", null, true), aperteF = partiteAperte("F", null, true), aperte = [...aperteC, ...aperteF];
+  const an = anagDelMovimento(m, null);
+  // 1. scadenze indicate dall'agente
+  if ((m.partite || []).length) {
+    const sel = m.partite.map(p => { const x = aperte.find(a => a.r.id === p.id); if (!x) return null; const v = Math.abs(Number(p.importo) || 0); return { x, v: r2(Math.sign(x.residuo) * Math.min(Math.abs(x.residuo), v || Math.abs(x.residuo))) }; }).filter(Boolean);
+    if (sel.length) {
+      const r = regDaPartite(reg, sel, m, contoBanca, an);
+      anomalie.push("Scadenze abbinate dall'agente leggendo la descrizione: verifica");
+      return esito(r, "alta");
+    }
   }
-  if (match) {
-    const d = match.r, rit = Math.abs(Math.abs(match.residuo) - A) < 0.01 ? 0 : r2(d.partita.ritenuta);
-    const totale = r2(A + rit);
-    reg.causale = entrata ? "INC" : "PAG"; reg.anagId = d.anagId; reg.anagNome = d.anagNome;
-    reg.descr = `${entrata ? "Incasso" : "Pagamento"} ${d.numDoc ? "fatt. " + d.numDoc + " del " + itDate(d.dataDoc) : ""} · ${d.anagNome}`;
-    if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); if (rit) reg.righe.push(riga(K.ritSubite, rit, 0)); reg.righe.push(riga(K.clienti, 0, totale, { anagId: d.anagId })); }
-    else { reg.righe.push(riga(K.fornitori, totale, 0, { anagId: d.anagId })); reg.righe.push(riga(contoBanca, 0, A)); if (rit) reg.righe.push(riga(K.ritAut, 0, rit)); }
-    reg.abbinamenti = [{ regId: d.id, importo: r2(totale * Math.sign(match.residuo || 1)) }];
-    if (rit) note.push(`Ritenuta d'acconto ${num(rit)} €`);
-    return { reg, anomalie, conf: anomalie.length ? "alta" : "certa", note };
+  // 2. numeri di fattura citati nella descrizione
+  const proprie = tipo === "C" ? aperteC : aperteF;
+  let cit = proprie.filter(x => docCitato(x.r.numDoc, testo, m.rif));
+  if (cit.length) {
+    if (an) { const s = cit.filter(x => x.r.anagId === an.id); if (s.length) cit = s; }
+    else cit = cit.filter(x => simile(x.r.anagNome || "", testo) >= 0.5 || cit.length === 1);
+    if (new Set(cit.map(x => x.r.anagId)).size > 1) cit = [];
   }
-  const an = S.anag.filter(a => a.tipo === tipo).map(a => [a, simile(a.denominazione, m.nome)]).filter(x => x[1] >= 0.5).sort((a, b) => b[1] - a[1])[0]?.[0];
-  if (an && ["30", "10"].includes(String(m.causale))) {
+  if (cit.length) {
+    const r = regDaPartite(reg, cit.map(x => ({ x, v: x.residuo })), m, contoBanca, an || S.anag.find(a => a.id === cit[0].r.anagId));
+    note.push(`${cit.length > 1 ? "Fatture" : "Fattura"} ${cit.map(x => x.r.numDoc).join(", ")} ${cit.length > 1 ? "citate" : "citata"} nella descrizione`);
+    return esito(r, r.anomalie.length ? "alta" : "certa");
+  }
+  // 3. importo uguale a una partita aperta (con la ritenuta), controllando la controparte
+  const cands = proprie.map(x => ({ ...x, sim: an ? (x.r.anagId === an.id ? 1 : 0) : Math.max(simile(x.r.anagNome || "", m.nome), simile(x.r.anagNome || "", testo) * 0.9), netto: r2(x.residuo - (x.r.partita.ritenuta || 0)) }));
+  const perImporto = cands.filter(x => Math.abs(Math.abs(x.residuo) - A) < 0.01 || (x.r.partita.ritenuta && Math.abs(Math.abs(x.netto) - A) < 0.01));
+  const conNome = perImporto.filter(x => x.sim >= 0.5).sort((a, b) => b.sim - a.sim || String(a.r.dataDoc).localeCompare(String(b.r.dataDoc)));
+  const solo = !conNome.length && !an && perImporto.length === 1 && ["30", "10"].includes(String(m.causale)) && !regolaTerzi(testo, m.importo) ? perImporto[0] : null;
+  if (conNome[0] || solo) {
+    const x = conNome[0] || solo;
+    const r = regDaPartite(reg, [{ x, v: x.residuo }], m, contoBanca, null);
+    if (solo) anomalie.push("Abbinamento solo per importo: verificare il nominativo");
+    return esito(r, solo ? "alta" : "certa");
+  }
+  // 4. più fatture della stessa controparte pagate insieme
+  if (an && an.tipo === tipo) {
+    const sue = proprie.filter(x => x.r.anagId === an.id);
+    const comb = sue.length > 1 ? combinaPartite(sue, A) : null;
+    if (comb) { const r = regDaPartite(reg, comb.map(x => ({ x, v: x.residuo })), m, contoBanca, an); note.push("Più fatture della stessa controparte pagate con un solo movimento"); return esito(r, "alta"); }
+  }
+  // 5. conto del terzo indicato dall'agente (enti, amministratori, dipendenti, soci, finanziamenti…) o regole sulla descrizione
+  const terzi = regolaTerzi(testo, m.importo);
+  const cAg = m.conto && contoOk(m.conto) && !isPartitario(m.conto) && m.conto !== contoBanca ? m.conto : "";
+  if (!(an && an.tipo === tipo && ["cliente", "fornitore", ""].includes(m.ruolo || "")) || cAg || terzi) {
+    const [c, motivo] = cAg ? [cAg, `Conto indicato dall'agente: ${conto(cAg)?.d || cAg}`] : regoleBanca(testo, m.importo);
+    if (c || !an) {
+      if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(c, 0, A)); }
+      else { reg.righe.push(riga(c, A, 0)); reg.righe.push(riga(contoBanca, 0, A)); }
+      if (/F24/.test(motivo)) reg.causale = "F24";
+      if (m.nome && c && !/F24/.test(motivo)) reg.descr = `${entrata ? "Incasso da" : "Pagamento a"} ${m.nome}${motivo && !cAg ? ` · ${motivo}` : ""}`.slice(0, 200);
+      if (!c) anomalie.push(motivo || (m.nome ? `Contropartita da scegliere: ${entrata ? "incasso da" : "pagamento a"} ${m.nome}${m.ruolo ? ` (${m.ruolo})` : ""}` : "Contropartita da scegliere"));
+      else note.push(motivo);
+      return { reg, anomalie, note, conf: c ? (cAg || terzi ? "alta" : "media") : "bassa" };
+    }
+  }
+  // 6. cliente o fornitore riconosciuto senza fattura aperta corrispondente: acconto o pagamento parziale
+  if (an) {
     reg.causale = entrata ? "INC" : "PAG"; reg.anagId = an.id; reg.anagNome = an.denominazione;
     reg.descr = `${entrata ? "Incasso da" : "Pagamento a"} ${an.denominazione}`;
-    if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(K.clienti, 0, A, { anagId: an.id })); }
-    else { reg.righe.push(riga(K.fornitori, A, 0, { anagId: an.id })); reg.righe.push(riga(contoBanca, 0, A)); }
-    anomalie.push("Nessuna fattura aperta con questo importo: registrato come acconto o pagamento parziale");
-    return { reg, anomalie, conf: "media", note };
+    const c = an.tipo === "C" ? K.clienti : K.fornitori;
+    if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(c, 0, A, { anagId: an.id })); }
+    else { reg.righe.push(riga(c, A, 0, { anagId: an.id })); reg.righe.push(riga(contoBanca, 0, A)); }
+    const sue = (an.tipo === "C" ? aperteC : aperteF).filter(x => x.r.anagId === an.id);
+    anomalie.push(sue.length ? `Nessuna combinazione delle ${sue.length} fatture aperte di ${an.denominazione} dà questo importo: registrato come acconto o pagamento parziale, abbinalo dall'editor` : "Nessuna fattura aperta: registrato come acconto");
+    return { reg, anomalie, note, conf: "media" };
   }
-  const [c, motivo] = regoleBanca(m.descr || m.nome, m.importo);
-  if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(c, 0, A)); }
-  else { reg.righe.push(riga(c, A, 0)); reg.righe.push(riga(contoBanca, 0, A)); }
-  if (/F24/.test(motivo)) reg.causale = "F24";
-  if (!c) anomalie.push(motivo || "Contropartita da scegliere");
-  else note.push(motivo);
-  return { reg, anomalie, conf: c ? "media" : "bassa", note };
+  return { reg, anomalie: [...anomalie, "Contropartita da scegliere"], note, conf: "bassa" };
+}
+/* proposte per tutti i movimenti di un estratto: una partita chiusa da un movimento non si propone di nuovo per i successivi */
+function proposteMovimenti(movs, contoBanca, fonte, file, dopo) {
+  const out = [], tmp = [];
+  try {
+    for (const m of movs) { const p = propostaMovimento(m, contoBanca, fonte, file); if (dopo) dopo(p); out.push(p); const t = { reg: p.reg }; tmp.push(t); S.coda.push(t); }
+  } finally { S.coda = S.coda.filter(q => !tmp.includes(q)); }
+  return out;
+}
+/* contesto per l'agente: partite aperte, anagrafiche, conti dei terzi e scelte fatte in passato */
+function contestoBanca(text) {
+  const T = " " + normTesto(text) + " ", conTesto = T.trim().length > 50;
+  const citata = a => !conTesto || (a.piva && T.includes(soloCifre(a.piva))) || (a.cf && T.includes(String(a.cf).toUpperCase())) || normNome(a.denominazione).split(" ").filter(w => w.length >= 4).some(w => T.includes(" " + w + " "));
+  const anag = S.anag.filter(citata).slice(0, 500);
+  const ids = new Set(anag.map(a => a.id));
+  const impTxt = v => { const a = Math.abs(v), s = a.toFixed(2); return [s.replace(".", " "), Number(s).toLocaleString("it-IT", { minimumFractionDigits: 2 }).replace(/\./g, " ").replace(",", " ")]; };
+  const partite = [...partiteAperte("C", null, true), ...partiteAperte("F", null, true)]
+    .filter(x => !conTesto || ids.has(x.r.anagId) || (x.r.numDoc && T.includes(" " + normTesto(x.r.numDoc) + " ")) || impTxt(x.residuo).some(s => T.includes(" " + s + " ")))
+    .slice(-500)
+    .map(x => ({ id: x.r.id, tipo: x.r.partita.tipo === "C" ? "credito verso cliente" : "debito verso fornitore", controparte: x.r.anagNome || "", fattura: x.r.numDoc || "", data: x.r.dataDoc || "", scadenza: x.r.partita.scadenza || "", residuo: x.residuo, ...(x.r.partita.ritenuta && Math.abs(x.residuo - x.r.partita.totale) < 0.01 ? { ritenuta: x.r.partita.ritenuta } : {}) }));
+  const piano = new Map([...PDC, ...contiAzienda(aziendaCorrente())]);
+  const saldi = saldiConti(null);
+  const escl = /^(01|03|05|07|09|10|11\.0[1357]|17|21|25|27\.0[3-5]|33\.0[1-5])/;
+  const conti = [...piano.values()].filter(x => x.leaf && !x.eliminato && ((x.t === "P" && !escl.test(x.c)) || (x.t === "E" && /banc|interess|commission|oneri finanz|assicur|bollo|impost|tass[ae]|sanzion|liberal|associativ|diritt|multe|risarc|sopravv|arrotond/i.test(x.d || ""))))
+    .map(x => { const e = saldi.get(x.c), s = e ? r2(e.d - e.a) : 0; return `${x.c} ${x.d}${s && x.t === "P" ? ` [saldo ${s > 0 ? "dare" : "avere"} ${num(Math.abs(s))}]` : ""}`; });
+  const storia = new Map();
+  for (const r of [...S.regs].reverse()) {
+    if (!r.mov || storia.size >= 120) continue;
+    const c = (r.righe || []).find(x => x.conto !== r.mov.conto && !isPartitario(x.conto) && contoOk(x.conto));
+    if (!c) continue;
+    const k = normTesto(r.mov.descr).split(" ").slice(0, 4).join(" ") + "|" + c.conto;
+    if (!storia.has(k)) storia.set(k, `${String(r.mov.descr || r.descr).slice(0, 90)} → ${c.conto} ${conto(c.conto)?.d || ""}`);
+  }
+  return { anag: anag.map(a => ({ id: a.id, tipo: a.tipo === "C" ? "cliente" : "fornitore", nome: a.denominazione, ...(a.piva ? { piva: a.piva } : {}), ...(a.cf ? { cf: a.cf } : {}) })), partite, conti, storia: [...storia.values()] };
 }
 
 /* ---------- coda ---------- */
@@ -2212,7 +2418,7 @@ async function gestisciBanca(files) {
       }
       if (/\.(xlsx|xls|ods)$/i.test(f.name)) {
         const { movs, csv } = await leggiExcelBanca(f);
-        if (movs.length) { log(f.name, `${movs.length} movimenti letti dal foglio Excel`, "ok"); await accoda(movs.map(m => propostaMovimento(m, contoBanca, "banca", f.name))); continue; }
+        if (movs.length) { log(f.name, `${movs.length} movimenti letti dal foglio Excel`, "ok"); await accoda(proposteMovimenti(movs, contoBanca, "banca", f.name)); continue; }
         if (!csv || !S.sample) throw new Error("Colonne del foglio non riconosciute: servono almeno data e importo (oppure Dare e Avere)");
         log(f.name, "Colonne non riconosciute: passo il foglio all'agente", "work");
         await agenteBanca(f.name, csv, null, contoBanca); continue;
@@ -2220,7 +2426,7 @@ async function gestisciBanca(files) {
       const movs = parseCSVBanca(await f.text());
       if (!movs.length) throw new Error("Nessun movimento riconosciuto nel CSV");
       log(f.name, `${movs.length} movimenti letti`, "ok");
-      await accoda(movs.map(m => propostaMovimento(m, contoBanca, "banca", f.name)));
+      await accoda(proposteMovimenti(movs, contoBanca, "banca", f.name));
     } catch (e) { log(f.name, e?.message || "Lettura non riuscita", "err"); }
   }
 }
@@ -2278,13 +2484,34 @@ Regole: importi in euro con il punto decimale; "paese" è il codice ISO a due le
   await accoda([p]);
 }
 async function agenteBanca(name, text, images, contoBanca) {
-  const prompt = `Leggi l'estratto conto bancario ${images ? "nelle immagini allegate" : "riportato sotto"} ed elenca tutti i movimenti presenti, anche se riguardano più mesi.
-Rispondi solo con un array JSON di oggetti {"data":"AAAA-MM-GG","causale":"30","nome":"","importo":0.00}. Causale: 30 per i bonifici ricevuti e gli incassi da clienti, 90 per gli altri accrediti, 10 per i bonifici fatti e i pagamenti a fornitori, 80 per gli altri addebiti. "nome": per bonifici e pagamenti solo il nome del cliente o fornitore, altrimenti la descrizione del movimento. "importo": positivo per gli accrediti, negativo per gli addebiti. Escludi saldi iniziali e finali.${text ? `\n\nEstratto conto:\n<<<\n${text.slice(0, 120000)}\n>>>` : ""}`;
+  const az = aziendaCorrente(), ctx = contestoBanca(text || "");
+  const prompt = `Sei il contabile di uno studio commercialista italiano e tieni la contabilità di ${az.denominazione}${az.forma ? ` (${az.forma})` : ""}. Leggi l'estratto conto bancario ${images ? "nelle immagini allegate" : "riportato sotto"} ed elenca tutti i movimenti presenti, anche se riguardano più mesi. Escludi saldi iniziali e finali.
+Per ogni movimento leggi con attenzione TUTTA la descrizione dell'operazione bancaria (causale, ordinante, beneficiario, "a favore di", "per conto di", informazioni per il beneficiario, riferimenti, codici) e stabilisci:
+1. la controparte, cioè la terza persona, l'impresa o l'ente che paga o riceve il denaro (non la banca, salvo per commissioni, interessi e finanziamenti), e il suo ruolo: cliente, fornitore, amministratore, dipendente, collaboratore, socio, ente previdenziale (INPS, INAIL, Cassa Edile, Enasarco, fondi pensione), erario (F24, Agenzia delle Entrate, Agente della riscossione), banca o finanziaria, altro;
+2. i riferimenti citati: numeri e date di fatture, periodi, rate, mensilità;
+3. le scadenze che il movimento chiude: le partite aperte dell'elenco con la stessa controparte, i numeri di fattura citati o un importo compatibile (anche più partite insieme, o una sola in parte); un cliente può pagare più fatture con un bonifico, e un terzo può pagare per conto del cliente: in tal caso indica la partita del cliente e spiegalo nel "motivo";
+4. se il movimento non chiude partite di clienti o fornitori, il conto di contropartita dall'elenco dei conti: i pagamenti a terzi chiudono il debito verso di loro (per esempio Edilcassa Sardegna o Cassa Edile → debiti verso cassa edile; compenso dell'amministratore → debiti verso amministratori; stipendi → personale c/retribuzioni; addebito della carta di credito → debiti verso emittenti carte di credito; finanziamento dei soci → soci c/finanziamento); tieni conto dei saldi dei conti e delle scelte fatte in passato per movimenti simili.
+Rispondi solo con un array JSON di oggetti:
+{"data":"AAAA-MM-GG","causale":"30","nome":"","descrizione":"","ruolo":"","piva":"","cf":"","riferimenti":[],"anagId":"","partite":[{"id":"","importo":0.00}],"conto":"","motivo":"","importo":0.00}
+Regole: causale 30 per bonifici ricevuti e incassi da clienti, 90 per gli altri accrediti, 10 per bonifici fatti e pagamenti a fornitori, 80 per gli altri addebiti; "nome" è il nome della controparte (non il testo della causale); "descrizione" è il testo completo dell'operazione come scritto nell'estratto, al massimo 300 caratteri; "importo" positivo per gli accrediti, negativo per gli addebiti; "anagId" e gli "id" delle partite solo dagli elenchi sotto; "importo" di ciascuna partita è la quota del movimento attribuita a quella partita, in valore assoluto; "conto" solo un codice dell'elenco dei conti, e vuoto se il movimento chiude partite di clienti o fornitori o se non sei sicuro; "motivo" è una breve spiegazione in italiano dell'abbinamento. Non inventare: lascia vuoti i campi che non ricavi dal documento.
+Partite aperte (scadenze di clienti e fornitori):
+${JSON.stringify(ctx.partite)}
+Anagrafiche di clienti e fornitori:
+${JSON.stringify(ctx.anag)}
+Conti utilizzabili (codice, descrizione, saldo):
+${ctx.conti.join("\n")}
+${ctx.storia.length ? `Movimenti simili registrati in passato (descrizione → conto):\n${ctx.storia.join("\n")}\n` : ""}${text ? `\nEstratto conto:\n<<<\n${text.slice(0, 120000)}\n>>>` : ""}`;
   const o = await chiediJson(name, prompt, images, 64000);
-  const movs = (Array.isArray(o) ? o : []).map(m => ({ data: ISO(m.data) ? m.data : parseDataIt(m.data), causale: String(m.causale || ""), nome: String(m.nome || ""), importo: r2(m.importo) })).filter(m => m.data && m.importo);
+  const arr = s => Array.isArray(s) ? s.map(x => String(x || "").trim()).filter(Boolean).slice(0, 10) : (s ? [String(s)] : []);
+  const movs = (Array.isArray(o) ? o : []).map(m => ({
+    data: ISO(m.data) ? m.data : parseDataIt(m.data), causale: String(m.causale || ""), nome: String(m.nome || "").trim(), descr: String(m.descrizione || "").replace(/\s+/g, " ").trim().slice(0, 300), importo: r2(m.importo),
+    ruolo: String(m.ruolo || "").trim().toLowerCase(), piva: soloCifre(m.piva || ""), cf: String(m.cf || "").toUpperCase().trim(), rif: arr(m.riferimenti),
+    anagId: S.anag.some(a => a.id === m.anagId) ? String(m.anagId) : "", partite: (Array.isArray(m.partite) ? m.partite : []).filter(p => p && p.id).map(p => ({ id: String(p.id), importo: r2(p.importo) })),
+    conto: String(m.conto || "").trim(), motivo: String(m.motivo || "").trim()
+  })).filter(m => m.data && m.importo);
   if (!movs.length) return log(name, "Nessun movimento trovato", "err");
   log(name, `${movs.length} movimenti letti dall'agente`, "ok");
-  await accoda(movs.map(m => { const p = propostaMovimento(m, contoBanca, "agente", name); p.anomalie.push("Movimento letto dall'agente: verificalo"); return p; }));
+  await accoda(proposteMovimenti(movs, contoBanca, "agente", name, p => p.anomalie.push("Movimento letto dall'agente: verificalo")));
 }
 async function agenteConti() {
   const az = aziendaCorrente(); if (!az) return;
@@ -4701,7 +4928,7 @@ $("#drop-ban").addEventListener("drop", e => { e.preventDefault(); $("#drop-ban"
 $("#ban-esito").addEventListener("click", async e => {
   if (!e.target.closest("#ban-acq")) return;
   const c = $("#ban-conto").value;
-  await accoda(BAN_MANCANTI.map(m => propostaMovimento(m, c, "banca", BAN_FILE)));
+  await accoda(proposteMovimenti(BAN_MANCANTI, c, "banca", BAN_FILE));
   BAN_MANCANTI = []; $("#ban-esito").innerHTML = ""; apriTab("acq");
 });
 
