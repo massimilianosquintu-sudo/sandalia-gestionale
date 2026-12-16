@@ -1002,6 +1002,30 @@ async function apriF24(p) {
   return { ok: true, msg: 'Delega aperta nel Modello F24: completa i dati mancanti, poi salvala o genera il file telematico.' };
 }
 
+/* Modello F24 → contabilità dell'azienda: la delega arriva nella scheda F24 della ordinaria o semplificata, pronta da registrare */
+async function inviaF24Contabilita(p) {
+  const k = up(p.cf || '').replace(/\s/g, '');
+  let c = CLIENTI.find(x => chiavi(x).includes(k));
+  if (!c) return { ok: false, msg: `${p.nome || k} non è tra i clienti del portale: aggiungilo in Clienti con la sua contabilità.` };
+  const id = regimeDi(c);
+  if (id === 'forf') return { ok: false, msg: `${nomeCli(c)} è in regime forfettario: la contabilità forfettaria non registra i versamenti F24.` };
+  if (id !== 'ord' && id !== 'semp') return { ok: false, msg: `${nomeCli(c)} non ha la contabilità ordinaria o semplificata: indica il regime nella scheda del cliente.` };
+  if (ATTIVO !== c.id) setAttivo(c.id);
+  await ensureFrame(id); show(id);
+  const lk = id === 'semp' ? 'sempId' : 'ordId';
+  for (let i = 0; i < 200; i++) {
+    const w = frames[id] && frames[id].el.contentWindow;
+    let r = null;
+    try { if (w && w.portaleRiceviF24) r = await w.portaleRiceviF24(p, { cf: c.cf, piva: c.piva, nome: nomeCli(c), ordId: c.ordId, sempId: c.sempId }); } catch (e) { return { ok: false, msg: `Invio non riuscito (${e.message || e}).` }; }
+    if (r) {
+      if (typeof r.sel === 'string' && c[lk] !== r.sel) { try { c = { ...c, [lk]: r.sel }; await cliPut(c); } catch (e) {} }
+      toast(r.msg); return r;
+    }
+    await new Promise(res => setTimeout(res, 300));
+  }
+  const msg = `L'archivio di ${modDi(id).name} non è ancora caricato: riprova tra qualche istante.`; toast(msg); return { ok: false, msg };
+}
+
 async function apriDelegaF24(cf, id) {
   try {
     applicato.f24 = ATTIVO; await ensureFrame('f24'); show('f24');
@@ -1866,7 +1890,7 @@ function xbrlAggiorna(c) {
 window.PORTALE = {
   versione: '1.0',
   disponibile: (app, anno) => !!modPer(app, anno),
-  apriDichiarazione, apriLipe, apriF24, apriDelegaF24,
+  apriDichiarazione, apriLipe, apriF24, apriDelegaF24, inviaF24Contabilita,
   daModulo: (mod, rec) => { daModulo(mod, rec); },
   clienti: () => CLIENTI.slice(),
   attivo: () => ATTIVO,

@@ -221,6 +221,7 @@ footer span{font-family:'Courier Prime',monospace;font-size:10px;color:var(--mut
     <button class="btn" id="btn-load" style="color:var(--ink);border-color:var(--ink)">CARICA</button>
     <button class="btn" id="btn-reset">RESET</button>
     <button class="btn btn-dark" id="btn-print">STAMPA MODELLO F24</button>
+    <button class="btn" id="btn-cont" hidden title="Porta la delega nella scheda F24 della contabilità dell'azienda, per registrare il versamento">INVIA ALLA CONTABILITÀ</button>
   </div>
 </div>
 
@@ -1230,6 +1231,33 @@ function renderArch(){
 function openArch(){$('#arch-search').value='';renderArch();$('#arch-modal').hidden=false;setTimeout(()=>$('#arch-search').focus(),30)}
 function closeArch(){$('#arch-modal').hidden=true}
 $('#btn-save').addEventListener('click',salva);
+/* portale: la delega va nella scheda F24 della contabilità (ordinaria o semplificata) dell'azienda, pronta da registrare */
+const portaleF24=()=>{try{const P=window.parent&&window.parent!==window&&window.parent.PORTALE;return P&&P.inviaF24Contabilita?P:null}catch(e){return null}};
+if(portaleF24())$('#btn-cont').hidden=false;
+function righeContabilita(st){
+  const out=[];
+  ['erario','inps','regioni','imu'].forEach(sez=>(st[sez]||[]).filter(rowFilled).forEach(r=>{
+    const deb=parseAmt(r.deb),cred=parseAmt(r.cred);if(!deb&&!cred)return;
+    const o={sez,cod:String(sez==='inps'?r.caus:r.cod||'').toUpperCase(),deb,cred};
+    if(sez==='erario')Object.assign(o,{rat:r.rat||'',anno:r.anno||''});
+    if(sez==='regioni')Object.assign(o,{reg:r.reg||'',rat:r.rat||'',anno:r.anno||''});
+    if(sez==='imu')Object.assign(o,{ente:r.ente||'',rat:r.rat||'',anno:r.anno||'',acc:!!r.acc,sal:!!r.sal});
+    if(sez==='inps')Object.assign(o,{sede:r.sede||'',matr:r.matr||'',da:r.da||'',a:r.a||''});
+    out.push(o)}));
+  return out;
+}
+$('#btn-cont').addEventListener('click',async()=>{
+  const P=portaleF24();if(!P)return;
+  const cf=state.contrib.cf.trim().toUpperCase();
+  if(!cf){showTab('form');$('#cf-input').focus();toast('Inserire il codice fiscale del contribuente');return}
+  if(!state.meta.scadenza){toast('Indicare la data di versamento (scadenza) della delega');return}
+  const righe=righeContabilita(state);if(!righe.length){toast('Nessuna riga con importo da portare in contabilità');return}
+  if(saldoOf(state)<0){toast('Saldo negativo: correggere la delega prima di inviarla');return}
+  const b=$('#btn-cont');b.disabled=true;
+  try{const r=await P.inviaF24Contabilita({cf,nome:denomOf(state),scad:state.meta.scadenza,rif:cf+'|'+state.meta.scadenza,righe,saldo:saldoOf(state)});if(r&&r.msg)toast(r.msg)}
+  catch(e){toast('Invio alla contabilità non riuscito: '+(e.message||e))}
+  finally{b.disabled=false}
+});
 $('#btn-load').addEventListener('click',openArch);
 $('#arch-close').addEventListener('click',closeArch);
 $('#arch-modal').addEventListener('click',e=>{if(e.target.id==='arch-modal')closeArch()});
