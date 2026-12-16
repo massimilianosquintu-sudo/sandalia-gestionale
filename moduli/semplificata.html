@@ -2279,7 +2279,7 @@ Regole: importi in euro con il punto decimale; "paese" è il codice ISO a due le
 async function agenteBanca(name, text, images, contoBanca) {
   const prompt = `Leggi l'estratto conto bancario ${images ? "nelle immagini allegate" : "riportato sotto"} ed elenca tutti i movimenti presenti, anche se riguardano più mesi.
 Rispondi solo con un array JSON di oggetti {"data":"AAAA-MM-GG","causale":"30","nome":"","importo":0.00}. Causale: 30 per i bonifici ricevuti e gli incassi da clienti, 90 per gli altri accrediti, 10 per i bonifici fatti e i pagamenti a fornitori, 80 per gli altri addebiti. "nome": per bonifici e pagamenti solo il nome del cliente o fornitore, altrimenti la descrizione del movimento. "importo": positivo per gli accrediti, negativo per gli addebiti. Escludi saldi iniziali e finali.${text ? `\n\nEstratto conto:\n<<<\n${text.slice(0, 120000)}\n>>>` : ""}`;
-  const o = await chiediJson(name, prompt, images, 16000);
+  const o = await chiediJson(name, prompt, images, 64000);
   const movs = (Array.isArray(o) ? o : []).map(m => ({ data: ISO(m.data) ? m.data : parseDataIt(m.data), causale: String(m.causale || ""), nome: String(m.nome || ""), importo: r2(m.importo) })).filter(m => m.data && m.importo);
   if (!movs.length) return log(name, "Nessun movimento trovato", "err");
   log(name, `${movs.length} movimenti letti dall'agente`, "ok");
