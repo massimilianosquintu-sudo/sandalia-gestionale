@@ -2466,12 +2466,14 @@ function editorHtml(reg, nuovoNome) {
   }).join("");
   const tipoContro = tipoControparte(reg);
   const partiteBox = reg.anagId && tipoContro ? (() => {
-    const aperte = partiteAperte(tipoContro, reg.anagId, true);
+    const aperte = partiteAperte(tipoContro, reg.anagId, true).map(x => ({ ...x, scad: scadDi(x.r) }));
     if (!aperte.length) return `<p class="hint">Nessuna partita aperta per ${esc(reg.anagNome || "questo nominativo")}.</p>`;
-    return `<h3>Partite aperte di ${esc(reg.anagNome || "")}</h3><div class="tbl-wrap"><table><thead><tr><th>Scadenza</th><th>Documento</th><th class="num">Residuo</th></tr></thead><tbody>${aperte.map(({ r, residuo }) => {
-      const scad = r.partita?.scadenza || r.dataDoc, abbinataQui = (reg.abbinamenti || []).some(a => a.regId === r.id);
-      return `<tr${abbinataQui ? ' class="sel"' : ""}><td>${itDate(scad)}</td><td>${esc(CAUSALI[r.causale] || r.causale)} ${esc(r.numDoc || "")} del ${itDate(r.dataDoc)}</td><td class="num">${num(residuo)}</td></tr>`;
-    }).join("")}</tbody></table></div>`;
+    const tot = importoContro(reg, tipoContro), abb = r2((reg.abbinamenti || []).reduce((s, a) => s + (Number(a.importo) || 0), 0));
+    return `<h3>Partite aperte di ${esc(reg.anagNome || "")}</h3><p class="hint">Seleziona a quali fatture si riferisce questo movimento: la selezione aggiorna gli abbinamenti.</p><div class="tbl-wrap"><table><thead><tr><th></th><th>Scadenza</th><th>Documento</th><th class="num">Residuo</th></tr></thead><tbody>${aperte.map(({ r, residuo, scad }) => {
+      const abbinataQui = (reg.abbinamenti || []).some(a => a.regId === r.id);
+      return `<tr data-part-id="${esc(r.id)}"${abbinataQui ? ' class="sel"' : ""}><td><input type="checkbox" data-part-sel${abbinataQui ? " checked" : ""} aria-label="Includi ${esc(CAUSALI[r.causale] || r.causale)} ${esc(r.numDoc || "")} nel movimento"></td><td>${itDate(scad)}</td><td>${esc(CAUSALI[r.causale] || r.causale)} ${esc(r.numDoc || "")} del ${itDate(r.dataDoc)}</td><td class="num">${num(residuo)}</td></tr>`;
+    }).join("")}</tbody>
+      <tfoot><tr><td colspan="3">Selezionato / movimento</td><td class="num">${num(abb)} / ${num(tot)}</td></tr></tfoot></table></div>`;
   })() : "";
   ivaSpecchio(reg);
   const iva = (reg.iva || []).map((v, i) => { const sp = v.reg === "V" && v.rc, dis = sp ? " disabled" : ""; return `<tr data-iv="${i}"${sp ? ' class="sub-row"' : ""}>
@@ -2520,6 +2522,14 @@ function collegaEditor(box, reg, onChange) {
       return onChange && onChange();
     }
     const tr = el.closest("tr"); if (!tr) return;
+    if (tr.dataset.partId != null) {
+      if (!el.matches("[data-part-sel]")) return;
+      const scelti = new Set([...box.querySelectorAll("[data-part-sel]:checked")].map(c => c.closest("tr").dataset.partId));
+      const tipo = tipoControparte(reg), aperte = partiteAperte(tipo, reg.anagId, true).map(x => ({ ...x, scad: scadDi(x.r) }));
+      const { out } = allocaFifo(aperte.filter(x => scelti.has(x.r.id)), importoContro(reg, tipo));
+      reg.abbinamenti = out.map(o => ({ regId: o.x.r.id, importo: r2(o.imp) }));
+      return ridisegna();
+    }
     if (tr.dataset.i != null) {
       const x = reg.righe[+tr.dataset.i], k = el.dataset.k;
       if (k === "dare" || k === "avere") {
@@ -3810,6 +3820,11 @@ function tipoControparte(r) {
   if (r.partita?.tipo) return r.partita.tipo;
   const x = r.righe.find(x => isPartitario(x.conto));
   return x ? (/^11\.03\./.test(x.conto) ? "C" : "F") : "";
+}
+// importo che questa registrazione muove verso clienti (C) o fornitori (F): stesso segno del residuo in partiteAperte
+function importoContro(reg, tipo) {
+  const re = tipo === "C" ? /^11\.03\./ : /^33\.03\./;
+  return r2((reg.righe || []).filter(x => re.test(x.conto)).reduce((s, x) => s + (tipo === "C" ? (x.avere || 0) - (x.dare || 0) : (x.dare || 0) - (x.avere || 0)), 0));
 }
 async function salvaTutte(list, cambia) {
   let n = 0;
