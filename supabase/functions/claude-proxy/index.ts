@@ -41,7 +41,7 @@ const ALLOWED_MODELS = (Deno.env.get("ALLOWED_MODELS") ??
 const DEFAULT_MODEL = Deno.env.get("DEFAULT_MODEL") ?? "claude-sonnet-5-5";
 
 // Tetto ai token di risposta e alla dimensione della richiesta
-const MAX_TOKENS_CAP = Number(Deno.env.get("MAX_TOKENS_CAP") ?? "16000");
+const MAX_TOKENS_CAP = Number(Deno.env.get("MAX_TOKENS_CAP") ?? "64000");
 const MAX_BODY_BYTES = Number(Deno.env.get("MAX_BODY_BYTES") ?? String(32 * 1024 * 1024)); // 32 MB (immagini e PDF allegati)
 
 // Registrazione dei consumi nella tabella claude_log (true/false)
