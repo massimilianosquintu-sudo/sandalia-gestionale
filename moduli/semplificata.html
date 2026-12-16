@@ -3333,16 +3333,18 @@ function renderPdc() {
   const q = $("#pdc-cerca").value.trim().toLowerCase(), f = $("#pdc-filtro").value;
   const mov = f === "mov" ? saldiConti() : null;
   const all = [...contiAzienda(aziendaCorrente()).values(), ...PDC.values()];
-  const list = all.filter(x => (!q || x.c.startsWith(q) || x.d.toLowerCase().includes(q)) && (f === "del" ? x.eliminato : !x.eliminato)
-    && (f !== "ver" || x.ver) && (f !== "mod" || x.ov) && (!mov || mov.has(x.c)));
+  // con una ricerca su "Tutti i conti" si vedono anche i conti eliminati, in fondo e con il tasto Ripristina
+  const list = all.filter(x => (!q || x.c.startsWith(q) || x.d.toLowerCase().includes(q)) && (f === "del" ? x.eliminato : !x.eliminato || (q && !f))
+    && (f !== "ver" || x.ver) && (f !== "mod" || x.ov) && (!mov || mov.has(x.c)))
+    .sort((a, b) => (a.eliminato ? 1 : 0) - (b.eliminato ? 1 : 0));
   const max = 400;
   pdcVisibili = list.slice(0, max).filter(x => !x.banca).map(x => x.c);
   for (const c of [...S.selPdc]) if (!list.some(x => x.c === c)) S.selPdc.delete(c);
   $("#bulk-pdc").hidden = !S.selPdc.size; $("#bc-n").textContent = S.selPdc.size;
   $("#pdc-all").checked = pdcVisibili.length > 0 && pdcVisibili.every(c => S.selPdc.has(c));
   $("#pdc-body").innerHTML = list.slice(0, max).map(x => {
-    const pills = [x.banca ? `<span class="pill src">conto bancario</span>` : "", x.nuovo ? `<span class="pill src">nuovo · ${x.ov === "studio" ? "Studio" : "azienda"}</span>` : x.ov ? `<span class="pill media">modificato · ${x.ov === "studio" ? "Studio" : "azienda"}</span>` : "",
-      x.eliminato ? `<span class="pill bassa">eliminato</span>` : "", x.ver ? `<span class="pill media">da verificare</span>` : ""].join(" ");
+    const pills = [x.banca ? `<span class="pill src">conto bancario</span>` : "", x.nuovo ? `<span class="pill src">nuovo · ${x.ov === "studio" ? "Studio" : "azienda"}</span>` : x.ov && !x.eliminato ? `<span class="pill media">modificato · ${x.ov === "studio" ? "Studio" : "azienda"}</span>` : "",
+      x.eliminato ? `<span class="pill bassa">eliminato${x.ov ? " · " + (x.ov === "studio" ? "Studio" : "questa azienda") : ""}</span>` : "", x.ver ? `<span class="pill media">da verificare</span>` : ""].join(" ");
     const azioni = x.banca ? `<span class="sub">Si gestisce nella scheda Azienda</span>` : x.eliminato
       ? `<button class="btn small" data-pdc="ripristina">Ripristina</button>`
       : `<div class="acts"><button class="btn small" data-pdc="mod">Modifica</button>${x.liv < 4 ? `<button class="btn small" data-pdc="figlio">Aggiungi sottoconto</button>` : ""}<button class="btn small danger" data-pdc="del">Elimina</button>${x.ov && !x.nuovo ? `<button class="btn small" data-pdc="std">Ripristina standard</button>` : ""}</div>`;
@@ -3360,7 +3362,9 @@ function renderPdc() {
       </form></td></tr>` : "";
     return riga + ed;
   }).join("") || `<tr><td colspan="7" class="empty">${f === "del" ? "Nessun conto eliminato." : "Nessun conto."}</td></tr>`;
-  $("#pdc-cnt").textContent = list.length > max ? `Mostrati ${max} conti su ${list.length}: affina la ricerca.` : `${list.length} conti.`;
+  const nDel = f ? 0 : list.filter(x => x.eliminato).length;
+  $("#pdc-cnt").textContent = (list.length > max ? `Mostrati ${max} conti su ${list.length}: affina la ricerca.` : `${list.length} conti.`)
+    + (nDel ? ` ${nDel === 1 ? "Uno è eliminato" : nDel + " sono eliminati"} (in fondo all'elenco): con Ripristina torna disponibile.` : "");
 }
 function proponiCodice(padre) {
   const usati = new Set([...PDC.keys()].filter(k => k.startsWith(padre + ".") && k.split(".").length === padre.split(".").length + 1).map(k => k.split(".").pop()));
@@ -3411,6 +3415,7 @@ async function eliminaConto(c, btn) {
   const n = usoConto(c);
   if (n) return msg.textContent = `Il conto ${c} ha ${n === 1 ? "un movimento" : n + " movimenti"} negli esercizi caricati: non si può eliminare. Puoi modificarne la descrizione.`;
   if (Object.values(K).includes(c)) return msg.textContent = `Il conto ${c} è usato dalle registrazioni automatiche: non si può eliminare.`;
+  if (REGOLE_TERZI.some(r => r[2] === c)) return msg.textContent = `Il conto ${c} è usato per riconoscere i pagamenti nell'estratto conto e nelle paghe: non si può eliminare. Puoi modificarne la descrizione.`;
   if (!btn.dataset.confirm) { btn.dataset.confirm = "1"; btn.textContent = "Conferma"; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.confirm; btn.textContent = "Elimina"; } }, 4000); return; }
   try {
     const ov = ovDi(c, scope);
@@ -4351,7 +4356,7 @@ $("#bc-del").addEventListener("click", async e => {
     const x = PDC.get(c); if (!x || x.eliminato) continue;
     if (figliAttivi(c).some(f => !fatti.has(f.c))) { motivi.figli++; continue; }
     if (usoConto(c)) { motivi.mov++; continue; }
-    if (Object.values(K).includes(c)) { motivi.auto++; continue; }
+    if (Object.values(K).includes(c) || REGOLE_TERZI.some(r => r[2] === c)) { motivi.auto++; continue; }
     try {
       const ov = ovDi(c, scope);
       if (x.nuovo && ov && x.ov === (scope === "studio" ? "studio" : "azienda")) await store.del("pdc", ov.id); else await salvaOv(c, { eliminato: true });
