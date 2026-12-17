@@ -967,14 +967,14 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
       <div class="row"><h2>2 · Saldi dei conti</h2><span class="spacer"></span>
         <button class="btn small" id="rip-agente" type="button">Proponi le corrispondenze con l'agente</button>
         <button class="btn small" id="rip-add" type="button">Aggiungi riga</button>
-        <button class="btn small" id="rip-svuota" type="button">Svuota</button>
+        <button class="btn small danger" id="rip-svuota" type="button" title="Toglie tutti i saldi e le partite caricati e non ancora registrati">Svuota i saldi caricati</button>
       </div>
       <div class="drop" id="drop-rip-saldi" tabindex="0" role="button" aria-label="Seleziona il bilancio di verifica da caricare">
         <strong>Trascina qui il bilancio di verifica del programma precedente</strong>
         <span class="hint">Colonne conto, descrizione e dare/avere oppure saldo; i codici del piano S1 si collegano da soli</span>
         <div class="formats"><span>XLSX</span><span>XLS</span><span>CSV</span><span>PDF</span></div>
       </div>
-      <input type="file" id="in-rip-saldi" hidden accept=".xlsx,.xls,.ods,.csv,.txt,.pdf">
+      <input type="file" id="in-rip-saldi" hidden multiple accept=".xlsx,.xls,.ods,.csv,.txt,.pdf">
       <div class="bulk-bar" id="bulk-rs" hidden>
         <strong>Saldi selezionati: <span id="brs-n">0</span></strong>
         <label class="fld" for="brs-conto">Conto del piano S1<input id="brs-conto" class="mono" data-conto autocomplete="off" placeholder="Cerca per codice o descrizione" style="width:220px"></label>
