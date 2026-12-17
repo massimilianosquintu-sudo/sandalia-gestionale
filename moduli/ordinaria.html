@@ -375,7 +375,9 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
         <button class="btn small pri" id="btn-nuova">Nuova registrazione</button>
         <button class="btn small" id="btn-csv-pn">Esporta prima nota (CSV)</button>
         <button class="btn small" id="btn-date-reg" title="Fatture emesse e corrispettivi alla data del documento, fatture ricevute all'ultimo giorno del mese del documento">Riallinea le date di registrazione</button>
+        <button class="btn small danger" id="btn-pn-svuota" type="button" title="Cancella tutte le registrazioni dell'esercizio di questa azienda, per ricaricare la contabilità da capo">Elimina tutte le registrazioni dell'esercizio</button>
       </div>
+      <div id="pn-svuota-box" class="notice" hidden></div>
       <div id="pn-editor"></div>
       <div class="bulk-bar" id="bulk-pn" hidden>
         <strong>Registrazioni selezionate: <span id="bp-n">0</span></strong>
@@ -4405,6 +4407,45 @@ $("#bp-del").addEventListener("click", async e => {
   pnMsg(`${plur(cancellate.size, "registrazione eliminata", "registrazioni eliminate")}.${bloccate ? ` ${plur(bloccate, "documento non eliminato perché ha", "documenti non eliminati perché hanno")} incassi o pagamenti abbinati: seleziona anche quelli.` : ""}`);
   log("Prima nota", `${plur(cancellate.size, "registrazione eliminata", "registrazioni eliminate")} in blocco`, "ok");
   renderPN();
+});
+
+/* eliminazione di tutte le registrazioni dell'esercizio, con conferma scritta */
+$("#btn-pn-svuota").addEventListener("click", () => {
+  const az = aziendaCorrente(), box = $("#pn-svuota-box");
+  if (!az) { pnMsg("Seleziona prima l'azienda."); return; }
+  if (!box.hidden) { box.hidden = true; box.innerHTML = ""; return; }
+  const n = S.regs.length;
+  if (!n) { pnMsg(`Nessuna registrazione nell'esercizio ${S.anno}.`); return; }
+  box.innerHTML = `<div class="row" style="flex-wrap:wrap;gap:10px"><span><strong>Elimini tutte le ${n} registrazioni dell'esercizio ${S.anno} di ${esc(az.denominazione)}</strong>
+    (importazioni, ripresa saldi, fatture, banche, paghe, F24, assestamenti). L'operazione non si può annullare; anagrafiche, cespiti e impostazioni dell'azienda restano.
+    Per confermare scrivi <strong>ELIMINA</strong>.</span>
+    <input id="pn-svuota-conf" autocomplete="off" style="width:120px" aria-label="Scrivi ELIMINA per confermare">
+    <button type="button" class="btn small danger" id="pn-svuota-ok">Elimina ${n} registrazioni</button><button type="button" class="btn small" id="pn-svuota-no">Annulla</button></div>`;
+  box.hidden = false; $("#pn-svuota-conf").focus();
+});
+$("#pn-svuota-box").addEventListener("click", async e => {
+  const box = $("#pn-svuota-box");
+  if (e.target.id === "pn-svuota-no") { box.hidden = true; box.innerHTML = ""; return; }
+  if (e.target.id !== "pn-svuota-ok") return;
+  if ($("#pn-svuota-conf").value.trim().toUpperCase() !== "ELIMINA") { pnMsg("Scrivi ELIMINA nel campo per confermare."); return; }
+  const az = aziendaCorrente(), anno = S.anno, ids = new Set(S.regs.map(r => r.id)), n = ids.size;
+  e.target.disabled = true; box.querySelectorAll("button,input").forEach(x => x.disabled = true);
+  pnMsg(`Eliminazione di ${n} registrazioni in corso… non chiudere la pagina.`);
+  try {
+    if (typeof bluElimina === "function") await bluElimina(ids);
+    else for (const id of ids) await store.del("registrazioni", id);
+    // il segno della ripresa o dell'importazione resta solo se ha ancora registrazioni (per esempio di un altro esercizio)
+    const a2 = aziendaCorrente();
+    if (a2?.ripresa && !S.regsPrec.some(r => r.ripresaId === a2.ripresa.id)) { const { ripresa, ...resto } = a2; await store.put("aziende", resto); }
+    S.selPN = new Set();
+    box.hidden = true; box.innerHTML = "";
+    pnMsg(`${n} registrazioni dell'esercizio ${anno} eliminate. Ora puoi rifare la ripresa saldi o l'importazione.`);
+    log("Prima nota", `Eliminate tutte le ${n} registrazioni dell'esercizio ${anno} di ${az.denominazione}`, "ok");
+    if (!S.db) renderAll(); else renderPN();
+  } catch (er) {
+    pnMsg(`Eliminazione interrotta: ${er.message || er}. Premi di nuovo il tasto per eliminare le registrazioni rimaste.`);
+    box.hidden = true; box.innerHTML = ""; if (!S.db) renderAll(); else renderPN();
+  }
 });
 
 /* clienti e fornitori */
