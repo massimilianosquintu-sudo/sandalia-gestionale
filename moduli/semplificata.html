@@ -4444,6 +4444,10 @@ $("#pn-svuota-box").addEventListener("click", async e => {
     // il segno della ripresa o dell'importazione resta solo se ha ancora registrazioni (per esempio di un altro esercizio)
     const a2 = aziendaCorrente();
     if (a2?.ripresa && !S.regsPrec.some(r => r.ripresaId === a2.ripresa.id)) { const { ripresa, ...resto } = a2; await store.put("aziende", resto); }
+    // versamenti F24 segnati con le registrazioni appena eliminate: i tributi tornano da versare
+    const a3 = aziendaCorrente(), fv = { ...(a3?.f24Versati || {}) }; let tolti = 0;
+    for (const [k, v] of Object.entries(fv)) if (v && ids.has(v.regId)) { delete fv[k]; tolti++; }
+    if (tolti) await salvaAzienda({ f24Versati: fv });
     S.selPN = new Set();
     box.hidden = true; box.innerHTML = "";
     pnMsg(`${n} registrazioni dell'esercizio ${anno} eliminate. Ora puoi rifare la ripresa saldi o l'importazione.`);
@@ -5603,7 +5607,13 @@ function vociF24() {
 }
 function versamentiF24() {
   const m = new Map(), az = aziendaCorrente();
-  for (const [k, v] of Object.entries(az?.f24Versati || {})) { const i = k.indexOf("|"); if (Number(k.slice(0, i)) === S.anno) m.set(k.slice(i + 1), { dataReg: v.data, id: v.regId }); }
+  // un versamento segnato resta valido finché esiste la sua registrazione: se è stata eliminata (in un esercizio caricato) il tributo torna da versare
+  const ids = new Set(tutteRegs().map(r => r.id)), caricati = new Set([S.anno, S.anno - 1]);
+  for (const [k, v] of Object.entries(az?.f24Versati || {})) {
+    const i = k.indexOf("|"); if (Number(k.slice(0, i)) !== S.anno) continue;
+    if (v.regId && !ids.has(v.regId) && caricati.has(Number(String(v.data || "").slice(0, 4)))) continue;
+    m.set(k.slice(i + 1), { dataReg: v.data, id: v.regId });
+  }
   for (const r of tutteRegs()) if (r.causale === "F24" && r.f24 && (r.f24.anno || r.anno) === S.anno) for (const k of r.f24.chiavi || []) m.set(k, r);
   return m;
 }
