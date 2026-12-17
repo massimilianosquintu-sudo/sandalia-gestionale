@@ -1527,6 +1527,7 @@ function quadra(reg) { const t = totali(reg); return Math.abs(t.d - t.a) < 0.005
 function erroriReg(reg) {
   const e = [];
   if (!ISO(reg.dataReg)) e.push("Data di registrazione mancante");
+  if (reg.soloIva) { if (!(reg.iva || []).length) e.push("Nessuna riga IVA"); return e; }
   if (!(reg.righe || []).length) e.push("Nessuna riga");
   for (const x of reg.righe || []) {
     if (!x.conto) e.push("Conto da scegliere");
@@ -8372,7 +8373,7 @@ function briProponi(desc, ricavo) {
 }
 function briConti() {
   const m = new Map();
-  for (const d of BRI.docs) if (d.tipo !== "integr") for (const x of d.conti) {
+  for (const d of BRI.docs) if (d.tipo !== "integr" && !briSoloIva(d)) for (const x of d.conti) {
     const ric = ["FE", "NE", "CO"].includes(d.causale), k = `${ric ? "R" : "C"}|${x.desc}`;
     const o = m.get(k) || { k, desc: x.desc, ric, n: 0, tot: 0 }; o.n++; o.tot = r2(o.tot + (ric ? x.avere - x.dare : x.dare - x.avere)); m.set(k, o);
   }
@@ -8380,6 +8381,13 @@ function briConti() {
   return [...m.values()].sort((a, b) => Number(a.ric) - Number(b.ric) || b.tot - a.tot);
 }
 function briAnno(d) { return String(d.reg || d.data || "").slice(0, 4) === String(S.anno); }
+/* ripresa saldi in corso d'anno: i documenti registrati fino alla data dei saldi entrano solo nei registri IVA,
+   perché costi, ricavi, IVA e partite sono già nella scrittura di ripresa */
+function briRipIva() {
+  const r = aziendaCorrente()?.ripresa;
+  return r && !r.blustring && r.tipo === "corso" && (Number(r.anno) || Number(String(r.data).slice(0, 4))) === S.anno ? r : null;
+}
+const briSoloIva = d => { const r = briRipIva(); return !!r && String(d.reg || d.data || "") <= r.data; };
 function briErrori(conti) {
   const e = [];
   if (!aziendaCorrente()) e.push("Seleziona l'azienda");
@@ -8406,6 +8414,8 @@ function renderBri() {
     const met = metodoS(az);
     righe.push(`<div><span>Contabilità semplificata: si registrano i soli costi e ricavi. ${met === "registrazione" ? "Con l'opzione di registrazione le fatture valgono alla data di registrazione." : "Le fatture valgono quando sono incassate o pagate: annota incassi e pagamenti dagli estratti conto (oppure, se il cliente ha l'opzione di registrazione, impostala nella scheda Azienda)."}</span><span></span></div>`);
   }
+  const nSolo = D.filter(d => briAnno(d) && briSoloIva(d)).length;
+  if (nSolo) righe.push(`<div><span>Documenti fino al ${itDate(briRipIva().data)}, data della ripresa saldi: entrano solo nei registri IVA (liquidazioni, LIPE e dichiarazione IVA), senza toccare conti e partite già ripresi</span><span class="mono">${nSolo}</span></div>`);
   const imp = az?.importRegBlu || [];
   if (imp.length && !D.length) righe.push(`<div><span>Registri già importati: ${imp.map(x => `${esc(x.file)} (${x.n})`).join(" · ")}</span><span><button class="btn small" id="bri-elimina" type="button">${briElimina ? "Conferma: elimina le registrazioni importate dai registri" : "Elimina le importazioni"}</button></span></div>`);
   if (D.length) righe.push(err.length ? `<div><span class="err">Da sistemare: ${esc(err.join("; "))}</span><span></span></div>` : `<div><span class="ok">Pronto per l'importazione nell'esercizio ${S.anno}</span><span></span></div>`);
@@ -8475,6 +8485,15 @@ async function briImporta() {
     let nInt = 0; const intNo = [];
     for (const d of BRI.docs) {
       if (!briAnno(d)) continue;
+      if (d.tipo === "integr" && briSoloIva(d)) {
+        const dr = d.reg || d.data, ivaV = d.iva.filter(v => v.imp || v.iva).map(v => ({ reg: "V", cod: v.cod, imp: r2(Math.abs(v.imp)), iva: r2(Math.abs(v.iva)), detr: 0, esig: "I", rc: true, nat: "", td: "TD16" }));
+        if (!ivaV.length) continue;
+        const ri = { id: uid(), causale: "GEN", dataReg: dr, dataDoc: d.data || dr, numDoc: d.numero || "", righe: [], iva: ivaV, abbinamenti: [], fonte: "blustring", file: d.file, ripresaId: rid, aziendaId: S.aziendaId, anno, creato: adesso, trim: trimDi(dr), mese: Number(dr.slice(5, 7)),
+          soloIva: true, descr: `Integrazione IVA in reverse charge ${d.tipoDoc || ""} · solo registri IVA (saldi ripresi al ${itDate(briRipIva().data)})` };
+        ri.chiave = `RCI|${dr}|${cifre(d.tipoDoc)}|${r2(Math.abs(d.tDare - d.tAvere)).toFixed(2)}`;
+        if (esistenti.has(ri.chiave)) { gia++; continue; }
+        regs.push(ri); continue;
+      }
       if (d.tipo === "integr") {
         // integrazione IVA in reverse charge: solo annotazione nel registro vendite della registrazione del giornale
         const tot = Math.abs(r2(d.tDare - d.tAvere)), k = cifre(d.tipoDoc);
@@ -8507,6 +8526,14 @@ async function briImporta() {
         if (!v.imp && !v.iva) continue;
         const rc = !!rcRid || !!v.rc;
         reg.iva.push({ reg: regIva, cod: v.cod, imp: r2(Math.abs(v.imp) * sg), iva: r2(Math.abs(v.iva) * sg), detr: regIva === "A" ? r2(Math.abs(v.iva) * v.det / 100 * sg) : 0, esig: "I", rc, nat: /^N/.test(v.cod) ? v.cod : "", ...(rcRid ? { rid: rcRid, td: "TD16" } : {}) });
+      }
+      if (briSoloIva(d)) {
+        reg.chiave = C === "CO" ? `C|${reg.dataReg}|${r2(d.tDare - d.tAvere).toFixed(2)}` : chiaveDi(reg);
+        if (esistenti.has(reg.chiave)) { gia++; continue; }
+        reg.righe = []; delete reg.partita; reg.soloIva = true;
+        reg.descr += ` · solo registri IVA (saldi ripresi al ${itDate(briRipIva().data)})`;
+        if (reg.iva.length) regs.push(reg);
+        continue;
       }
       for (const x of d.conti) {
         const k = `${["FE", "NE", "CO"].includes(C) ? "R" : "C"}|${x.desc}`;
@@ -8544,7 +8571,7 @@ async function briImporta() {
     BRI = { docs: [], file: [], mappa: {}, fonte: {} }; msg("");
     if (intNo.length) avvisi.push(`${intNo.length} integrazioni in reverse charge non trovate nel giornale (${intNo.slice(0, 2).join("; ")})`);
     if (annotate.length && !regs.length) briMsg(`Registri IVA importati: ${annotate.length} documenti già presenti in contabilità dal libro giornale sono stati annotati nei registri IVA (codice IVA, imponibile, imposta, detraibile), senza creare nuove registrazioni${nInt ? ` (di cui ${nInt} integrazioni IVA in reverse charge nel registro vendite)` : ""}${gia ? `; ${gia} erano già nei registri` : ""}${sbil ? `; ${sbil} non importati perché dare e avere non coincidono` : ""}${intNo.length ? `; ${avvisi[avvisi.length - 1]}` : ""}${credNuovo ? `; credito IVA dell'anno precedente ${num(credNuovo)} € (riporto dei registri) indicato nella scheda IVA` : ""}. Le liquidazioni IVA si possono ora ricavare dai registri.`, sbil || intNo.length ? "work" : "ok"); else
-    briMsg(`Importazione completata: ${annotate.length ? `${annotate.length} documenti del giornale annotati nei registri IVA; ` : ""}${[n("FR") ? `${n("FR")} fatture ricevute` : "", n("NR") ? `${n("NR")} note di credito ricevute` : "", n("FE") ? `${n("FE")} fatture emesse` : "", n("NE") ? `${n("NE")} note di credito emesse` : "", n("CO") ? `${n("CO")} corrispettivi giornalieri` : ""].filter(Boolean).join(", ")}${nAn ? `; ${nAn} nuovi clienti e fornitori` : ""}${gia ? `; ${gia} documenti erano già in contabilità e non sono stati ripetuti` : ""}${sbil ? `; ${sbil} non importati perché dare e avere non coincidono (${avvisi.slice(0, 2).join("; ")})` : ""}. Le fatture sono partite aperte: chiudile con gli incassi e i pagamenti degli estratti conto. Controlla i registri nella scheda Registri IVA.`, sbil ? "work" : "ok");
+    briMsg(`Importazione completata: ${annotate.length ? `${annotate.length} documenti del giornale annotati nei registri IVA; ` : ""}${[n("FR") ? `${n("FR")} fatture ricevute` : "", n("NR") ? `${n("NR")} note di credito ricevute` : "", n("FE") ? `${n("FE")} fatture emesse` : "", n("NE") ? `${n("NE")} note di credito emesse` : "", n("CO") ? `${n("CO")} corrispettivi giornalieri` : ""].filter(Boolean).join(", ")}${nAn ? `; ${nAn} nuovi clienti e fornitori` : ""}${gia ? `; ${gia} documenti erano già in contabilità e non sono stati ripetuti` : ""}${sbil ? `; ${sbil} non importati perché dare e avere non coincidono (${avvisi.slice(0, 2).join("; ")})` : ""}.${regs.some(r => r.soloIva) ? ` ${regs.filter(r => r.soloIva).length} documenti fino alla data della ripresa saldi sono entrati solo nei registri IVA: conti e partite restano quelli della ripresa.` : ""}${regs.some(r => !r.soloIva && r.partita) ? " Le fatture successive sono partite aperte: chiudile con gli incassi e i pagamenti degli estratti conto." : ""} Controlla i registri nella scheda Registri IVA.`, sbil ? "work" : "ok");
   } catch (e) {
     msg(""); briMsg(`Importazione non riuscita: ${e.message || e}`, "err");
   } finally { briInCorso = false; renderBri(); }
