@@ -252,6 +252,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
 #tab-ban .lm div>span:last-child,#tab-pag .lm div>span:last-child{text-align:right}
 #ban-esito{display:grid;gap:10px}
 #tab-pag h3{margin:6px 0 0;font:650 15px var(--f-display)}
+#pag-clona.off{opacity:.55}
 
 /* fase 3 */
 #tab-chi .cols,#tab-ces .formgrid,#tab-chi .formgrid{align-items:start}
@@ -538,7 +539,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
         </table></div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap"><button type="button" class="btn small" id="pag-agg">Aggiungi una riga</button><button type="button" class="btn small" id="pag-schema-salva">Salva come schema dell'azienda</button><button type="button" class="btn small" id="pag-schema-std">Ripristina lo schema standard</button></div>
         <p class="hint" id="pag-check" role="status"></p>
-        <div class="row"><button type="submit" class="btn pri" id="pag-registra">Registra i cedolini</button><button type="button" class="btn" id="pag-clona" hidden>Clona su altri mesi</button><button type="button" class="btn danger" id="pag-elimina" hidden>Elimina questa registrazione</button><span class="hint" id="pag-msg" role="status"></span></div>
+        <div class="row"><button type="submit" class="btn pri" id="pag-registra">Registra i cedolini</button><button type="button" class="btn" id="pag-clona" title="Copia la registrazione di questo mese sugli altri mesi: prima registra il mese">Clona su altri mesi</button><button type="button" class="btn danger" id="pag-elimina" hidden>Elimina questa registrazione</button><span class="hint" id="pag-msg" role="status"></span></div>
         <div id="pag-clona-box" hidden></div>
       </form>
       <p class="note">Lo schema dell'azienda è l'elenco delle righe proposte ogni mese: puoi cambiare voci e conti, aggiungere righe (per esempio compensi degli amministratori, trattenute sindacali, rimborsi spese, fondi di previdenza complementare) o toglierle, e salvarlo per le registrazioni successive. Le modifiche fatte senza salvare lo schema valgono solo per la registrazione del mese. Le righe con un codice F24 passano alla sezione F24 con scadenza il 16 del mese successivo.</p>
@@ -5216,7 +5217,7 @@ function pagTotali() {
   const nm = `${tp === "M" ? "i cedolini di" : PAG_TIPI[tp].toLowerCase() + " di"} ${MESI[m - 1].toLowerCase()}`;
   $("#pag-registra").textContent = r ? `Aggiorna ${nm}` : `Registra ${nm}`;
   $("#pag-elimina").hidden = !r;
-  $("#pag-clona").hidden = !r;
+  $("#pag-clona").classList.toggle("off", !r);
   if (!r && !$("#pag-clona-box").hidden) pagClonaChiudi();
 }
 /* clonazione: la registrazione del mese si copia, con gli stessi importi, sui mesi scelti; poi si apre ogni mese e si correggono gli importi diversi */
@@ -5264,7 +5265,10 @@ function renderPaghe() {
     : `<tr><td colspan="6" class="empty">Nessun cedolino registrato nell'esercizio ${S.anno}.</td></tr>`;
 }
 $("#pag-mese").addEventListener("change", () => { $("#pag-msg").textContent = ""; pagClonaChiudi(); pagCarica(); });
-$("#pag-clona").addEventListener("click", () => { if ($("#pag-clona-box").hidden) pagClonaApri(); else pagClonaChiudi(); });
+$("#pag-clona").addEventListener("click", () => {
+  if (!pagRegCorrente()) { $("#pag-msg").textContent = `Registra prima i cedolini di ${MESI[Number($("#pag-mese").value) - 1].toLowerCase()}: poi con «Clona su altri mesi» scegli i mesi su cui copiarli.`; return; }
+  if ($("#pag-clona-box").hidden) pagClonaApri(); else pagClonaChiudi();
+});
 $("#pag-clona-box").addEventListener("click", async e => {
   const b = e.target.closest("[data-cl]"); if (!b) return;
   const box = $("#pag-clona-box"), r = pagRegCorrente(), ck = [...box.querySelectorAll("[data-cl-m]")];
@@ -5333,7 +5337,7 @@ $("#pag-form").addEventListener("submit", async e => {
   const o = { v: 2, mese: m, tipo: t, dip, righe: PAGW.righe.map(x => ({ ...x, voce: String(x.voce || "").trim(), imp: r2(x.imp) })) };
   const reg = { id: gia?.id || uid(), causale: "PAGHE", dataReg: data, dataDoc: data, numDoc: "", descr: `${t === "M" ? "Cedolini paga" : PAG_TIPI[t]} di ${MESI[m - 1].toLowerCase()} ${S.anno}${dip ? ` · ${dip} dipendent${dip === 1 ? "e" : "i"}` : ""}`, righe, iva: [], fonte: "manuale", paghe: o, chiave: `P|${S.anno}|${m}${t === "M" ? "" : "|" + t}`, creato: gia?.creato };
   const err = erroriReg(reg); if (err.length) { msg.textContent = err[0]; return; }
-  try { await salvaReg(reg); PAGW.sig = ""; msg.textContent = `${t === "M" ? "Cedolini" : PAG_TIPI[t]} di ${MESI[m - 1].toLowerCase()} ${gia ? "aggiornat" + (t === "M" ? "i" : "a") : "registrat" + (t === "M" ? "i" : "a")} al ${itDate(data)}.`; log("Paghe", reg.descr, "ok"); if (!S.db) renderAll(); else renderPaghe(); } catch { msg.textContent = "Registrazione non riuscita."; }
+  try { await salvaReg(reg); PAGW.sig = ""; msg.textContent = `${t === "M" ? "Cedolini" : PAG_TIPI[t]} di ${MESI[m - 1].toLowerCase()} ${gia ? "aggiornat" + (t === "M" ? "i" : "a") : "registrat" + (t === "M" ? "i" : "a")} al ${itDate(data)}.${gia ? "" : " Per copiarli su altri mesi premi «Clona su altri mesi»."}`; log("Paghe", reg.descr, "ok"); if (!S.db) renderAll(); else renderPaghe(); } catch { msg.textContent = "Registrazione non riuscita."; }
 });
 $("#pag-elimina").addEventListener("click", async ev => {
   const b = ev.currentTarget, r = pagRegCorrente(), msg = $("#pag-msg"); if (!r) return;
