@@ -4221,7 +4221,9 @@ async function registraRipresa() {
 async function annullaRipresa() {
   const az = aziendaCorrente(); if (!az?.ripresa) return;
   const rid = az.ripresa.id;
-  if (az.ripresa.anno !== S.anno && az.ripresa.anno !== S.anno - 1) return ripMsg(`Seleziona l'esercizio ${az.ripresa.anno} per annullare la ripresa`, "err");
+  // riprese registrate prima che si salvasse l'anno: lo si ricava dalla data dei saldi
+  const annoRip = Number(az.ripresa.anno) || Number(String(az.ripresa.data || "").slice(0, 4)) || S.anno;
+  if (annoRip !== S.anno && annoRip !== S.anno - 1) return ripMsg(`Seleziona l'esercizio ${annoRip} per annullare la ripresa`, "err");
   const regs = tutteRegs().filter(r => r.ripresaId === rid), ids = new Set(regs.map(r => r.id));
   const abb = regs.filter(r => r.partita && tutteRegs().some(x => !ids.has(x.id) && (x.abbinamenti || []).some(a => a.regId === r.id)));
   if (abb.length) { ripConferma = false; renderRip(); return ripMsg(`${abb.length} ${abb.length === 1 ? "partita ripresa è già abbinata" : "partite riprese sono già abbinate"} a incassi o pagamenti: elimina prima quegli abbinamenti`, "err"); }
