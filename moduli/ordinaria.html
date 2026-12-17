@@ -3975,15 +3975,37 @@ async function caricaSaldi(files) {
   renderRip();
 }
 const rsMsgP = (t, cls) => { const el = $("#rp-msg"); if (el) { el.textContent = t; el.className = "hint " + (cls || ""); } ripMsg(t, cls); };
+/* partitario clienti o fornitori di Blustring (XLS): per ogni documento il residuo alla data della ripresa,
+   cioè il totale meno incassi e pagamenti fino a quella data */
+async function partiteBlustring(f, tipoSel) {
+  if (typeof bluFoglio !== "function") return null;
+  let x; try { x = await bluFoglio(f); } catch { return null; }
+  const t = bluTipo(x.nome, x.righe); if (!/^part/.test(t)) return null;
+  const tipo = t === "partF" ? "F" : t === "partC" ? "C" : /fornit/i.test(f.name) ? "F" : /client/i.test(f.name) ? "C" : tipoSel;
+  const al = ISO(RIP.data) ? RIP.data : "9999-12-31", out = [];
+  for (const d of bluLeggiPartite(x.righe, tipo)) {
+    if (d.data && d.data > al) continue;
+    // nel partitario i pagamenti sono negativi: bluLeggiPartite li porta in positivo (riducono il residuo), gli storni restano negativi
+    const pagato = r2(d.pag.filter(p => !p.data || p.data <= al).reduce((a, p) => a + p.imp, 0));
+    const res = r2(Math.abs(d.tot) - (d.nc ? Math.abs(pagato) : pagato));
+    if (Math.abs(res) < 0.01) continue;
+    out.push({ id: uid(), tipo, nome: d.nome || d.cod || "Senza nome", codBlu: d.cod || "", piva: "", cf: "", numero: d.numero || "", data: d.data || "", scadenza: "", importo: d.nc ? -res : res });
+  }
+  out.blustring = true;
+  return out;
+}
 async function caricaPartite(files) {
   if (!aziendaCorrente()) return ripMsg("Crea prima l'azienda nella scheda Azienda", "err");
   const tipo = $("#rip-ptipo").value;
   for (const f of files) {
     ripMsg(`Lettura di ${f.name}…`, "work");
     try {
-      const { righe, testo } = await righeDaFile(f);
-      let p = partiteDaRighe(righe, tipo);
-      if (!p.length && testo) p = await agentePartite(f.name, testo, tipo);
+      let p = /\.(xlsx?|ods)$/i.test(f.name) ? await partiteBlustring(f, tipo) : null;
+      if (!p) {
+        const { righe, testo } = await righeDaFile(f);
+        p = partiteDaRighe(righe, tipo);
+        if (!p.length && testo) p = await agentePartite(f.name, testo, tipo);
+      }
       if (!p.length) { ripMsg(`${f.name}: nessuna partita riconosciuta. Servono almeno le colonne nominativo e importo residuo`, "err"); continue; }
       const tutteDopo = ISO(RIP.data) && p.every(x => x.data && x.data > RIP.data);
       if (!tutteDopo) { RIP.partite.push(...p); ripSalva(); }
