@@ -543,7 +543,8 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
         </table></div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap"><button type="button" class="btn small" id="pag-agg">Aggiungi una riga</button><button type="button" class="btn small" id="pag-schema-salva">Salva come schema dell'azienda</button><button type="button" class="btn small" id="pag-schema-std">Ripristina lo schema standard</button></div>
         <p class="hint" id="pag-check" role="status"></p>
-        <div class="row"><button type="submit" class="btn pri" id="pag-registra">Registra i cedolini</button><button type="button" class="btn danger" id="pag-elimina" hidden>Elimina questa registrazione</button><span class="hint" id="pag-msg" role="status"></span></div>
+        <div class="row"><button type="submit" class="btn pri" id="pag-registra">Registra i cedolini</button><button type="button" class="btn" id="pag-clona" hidden>Clona su altri mesi</button><button type="button" class="btn danger" id="pag-elimina" hidden>Elimina questa registrazione</button><span class="hint" id="pag-msg" role="status"></span></div>
+        <div id="pag-clona-box" hidden></div>
       </form>
       <p class="note">Lo schema dell'azienda è l'elenco delle righe proposte ogni mese: puoi cambiare voci e conti, aggiungere righe (per esempio compensi degli amministratori, trattenute sindacali, rimborsi spese, fondi di previdenza complementare) o toglierle, e salvarlo per le registrazioni successive. Le modifiche fatte senza salvare lo schema valgono solo per la registrazione del mese. Le righe con un codice F24 passano alla sezione F24 con scadenza il 16 del mese successivo.</p>
     </div>
@@ -5221,6 +5222,36 @@ function pagTotali() {
   const nm = `${tp === "M" ? "i cedolini di" : PAG_TIPI[tp].toLowerCase() + " di"} ${MESI[m - 1].toLowerCase()}`;
   $("#pag-registra").textContent = r ? `Aggiorna ${nm}` : `Registra ${nm}`;
   $("#pag-elimina").hidden = !r;
+  $("#pag-clona").hidden = !r;
+  if (!r && !$("#pag-clona-box").hidden) pagClonaChiudi();
+}
+/* clonazione: la registrazione del mese si copia, con gli stessi importi, sui mesi scelti; poi si apre ogni mese e si correggono gli importi diversi */
+function pagClonaChiudi() { $("#pag-clona-box").hidden = true; $("#pag-clona-box").innerHTML = ""; }
+function pagClonaApri() {
+  const r = pagRegCorrente(); if (!r) return;
+  const t = pagTipo(r.paghe), occ = new Map(regPaghe().filter(x => pagTipo(x.paghe) === t).map(x => [x.paghe.mese, x]));
+  $("#pag-clona-box").innerHTML = `<div class="card" style="margin-top:10px;border:1px solid var(--line);grid-template-columns:minmax(0,1fr)">
+    <div class="row"><h3>Clona ${esc(t === "M" ? "i cedolini" : PAG_TIPI[t].toLowerCase())} di ${MESI[r.paghe.mese - 1].toLowerCase()} su altri mesi</h3><span class="spacer"></span>
+      <button type="button" class="btn small" data-cl="succ">Tutti i mesi successivi liberi</button><button type="button" class="btn small" data-cl="nessuno">Nessuno</button></div>
+    <div class="row" style="flex-wrap:wrap;gap:6px 14px">${MESI.map((m, i) => { const n = i + 1, o = occ.get(n), me = n === r.paghe.mese;
+      return `<label style="display:inline-flex;gap:6px;align-items:center;min-width:150px${o ? ";opacity:.55" : ""}"><input type="checkbox" data-cl-m="${n}"${o ? " disabled" : ""}> ${esc(m)}${me ? " <span class=\"pill src\">questo mese</span>" : o ? " <span class=\"pill alta\">registrato</span>" : ""}</label>`; }).join("")}</div>
+    <div class="row"><button type="button" class="btn pri small" data-cl="ok">Clona sui mesi scelti</button><button type="button" class="btn small" data-cl="annulla">Annulla</button></div>
+    <p class="note">Ogni mese scelto riceve la stessa nota contabile, con gli stessi importi, alla data di fine mese. Le registrazioni clonate sono segnate «da verificare» finché non apri il mese, correggi gli importi diversi e premi Aggiorna. I mesi già registrati non si toccano.</p></div>`;
+  $("#pag-clona-box").hidden = false; $("#pag-clona-box").scrollIntoView({ block: "nearest" });
+}
+async function pagClona(mesi) {
+  const r = pagRegCorrente(), msg = $("#pag-msg"); if (!r || !mesi.length) return;
+  const t = pagTipo(r.paghe), rr = pagheRighe(r.paghe), dip = r.paghe.dip || 0, fatti = [];
+  for (const m of mesi) {
+    if (regPaghe().some(x => x.paghe.mese === m && pagTipo(x.paghe) === t)) continue;
+    const data = fineMese(S.anno, m);
+    const reg = { id: uid(), causale: "PAGHE", dataReg: data, dataDoc: data, numDoc: "", descr: `${t === "M" ? "Cedolini paga" : PAG_TIPI[t]} di ${MESI[m - 1].toLowerCase()} ${S.anno}${dip ? ` · ${dip} dipendent${dip === 1 ? "e" : "i"}` : ""}`,
+      righe: r.righe.map(x => ({ ...x })), iva: [], fonte: "manuale", paghe: { v: 2, mese: m, tipo: t, dip, righe: rr.map(x => ({ ...x })), clonataDa: r.id }, chiave: `P|${S.anno}|${m}${t === "M" ? "" : "|" + t}` };
+    try { await salvaReg(reg); if (!S.db && !S.regs.some(x => x.id === reg.id)) S.regs.push(reg); fatti.push(m); } catch { msg.textContent = `Clonazione interrotta su ${MESI[m - 1].toLowerCase()}: registrazione non riuscita.`; break; }
+  }
+  pagClonaChiudi(); PAGW.sig = "";
+  if (fatti.length) { msg.textContent = `Clonat${fatti.length === 1 ? "a" : "e"} su ${fatti.map(m => MESI[m - 1].toLowerCase()).join(", ")}: in «Paghe dell'esercizio» premi Modifica sul mese, correggi gli importi diversi e premi Aggiorna.`; log("Paghe", `Cedolini di ${MESI[r.paghe.mese - 1].toLowerCase()} clonati su ${fatti.length} ${fatti.length === 1 ? "mese" : "mesi"}`, "ok"); }
+  if (!S.db) renderAll(); else renderPaghe();
 }
 function renderPaghe() {
   const az = aziendaCorrente(), pm = $("#pag-mese");
@@ -5233,13 +5264,22 @@ function renderPaghe() {
   const rows = regPaghe().sort((a, b) => a.paghe.mese - b.paghe.mese || "MTQA".indexOf(pagTipo(a.paghe)) - "MTQA".indexOf(pagTipo(b.paghe)));
   $("#pag-body").innerHTML = rows.length ? rows.map(r => { const p = r.paghe, t = pagTipo(p), rr = pagheRighe(p), tt = pagTot(rr);
     const pag = pagati.find(x => x.pagheRif === r.id) || (t === "M" ? pagati.find(x => !x.pagheRif && x.pagheNetto === p.mese) : null);
-    return `<tr><td>${MESI[p.mese - 1]}${p.dip ? `<div class="sub">${p.dip} dipendent${p.dip === 1 ? "e" : "i"}</div>` : ""}</td><td>${esc(PAG_TIPI[t])}${Array.isArray(p.righe) ? "" : ` <span class="pill src">schema standard</span>`}</td>
+    return `<tr><td>${MESI[p.mese - 1]}${p.dip ? `<div class="sub">${p.dip} dipendent${p.dip === 1 ? "e" : "i"}</div>` : ""}</td><td>${esc(PAG_TIPI[t])}${Array.isArray(p.righe) ? "" : ` <span class="pill src">schema standard</span>`}${p.clonataDa ? ` <span class="pill media" title="Copiata da un altro mese: controlla gli importi e premi Aggiorna">clonata · da verificare</span>` : ""}</td>
       <td class="num">${num(tt.d)}</td><td class="num">${num(pagF24Tot(rr))}</td><td class="num">${num(pagNetto(rr))}</td>
-      <td>${pag ? `<span class="pill alta">il ${itDate(pag.dataReg)}</span>` : pagNetto(rr) > 0 ? `<button type="button" class="btn small" data-pag-netto="${esc(r.id)}">Registra il pagamento</button>` : ""} <button type="button" class="btn small" data-pag-apri="${esc(r.id)}">Modifica</button></td></tr>`; }).join("")
+      <td>${pag ? `<span class="pill alta">il ${itDate(pag.dataReg)}</span>` : pagNetto(rr) > 0 ? `<button type="button" class="btn small" data-pag-netto="${esc(r.id)}">Registra il pagamento</button>` : ""} <button type="button" class="btn small" data-pag-apri="${esc(r.id)}">Modifica</button> <button type="button" class="btn small" data-pag-clona="${esc(r.id)}">Clona</button></td></tr>`; }).join("")
     : `<tr><td colspan="6" class="empty">Nessun cedolino registrato nell'esercizio ${S.anno}.</td></tr>`;
 }
-$("#pag-mese").addEventListener("change", () => { $("#pag-msg").textContent = ""; pagCarica(); });
-$("#pag-tipo").addEventListener("change", () => { $("#pag-msg").textContent = ""; pagCarica(); });
+$("#pag-mese").addEventListener("change", () => { $("#pag-msg").textContent = ""; pagClonaChiudi(); pagCarica(); });
+$("#pag-clona").addEventListener("click", () => { if ($("#pag-clona-box").hidden) pagClonaApri(); else pagClonaChiudi(); });
+$("#pag-clona-box").addEventListener("click", async e => {
+  const b = e.target.closest("[data-cl]"); if (!b) return;
+  const box = $("#pag-clona-box"), r = pagRegCorrente(), ck = [...box.querySelectorAll("[data-cl-m]")];
+  if (b.dataset.cl === "annulla") { pagClonaChiudi(); return; }
+  if (b.dataset.cl === "nessuno") { ck.forEach(c => c.checked = false); return; }
+  if (b.dataset.cl === "succ") { ck.forEach(c => c.checked = !c.disabled && r && Number(c.dataset.clM) > r.paghe.mese); return; }
+  if (b.dataset.cl === "ok") { const mesi = ck.filter(c => c.checked && !c.disabled).map(c => Number(c.dataset.clM)); if (!mesi.length) { $("#pag-msg").textContent = "Scegli almeno un mese."; return; } b.disabled = true; await pagClona(mesi); }
+});
+$("#pag-tipo").addEventListener("change", () => { $("#pag-msg").textContent = ""; pagClonaChiudi(); pagCarica(); });
 function pagCampo(el) {
   const tr = el.closest("tr[data-i]"), k = el.dataset.k; if (!tr || !k) return;
   const x = PAGW.righe[Number(tr.dataset.i)]; if (!x) return;
@@ -5274,6 +5314,8 @@ $("#pag-schema-std").addEventListener("click", async ev => {
   try { if (aziendaCorrente()?.schemaPaghe) await salvaAzienda({ schemaPaghe: null }); msg.textContent = "Schema standard ripristinato per l'azienda; gli importi già inseriti sono stati riportati sulle righe corrispondenti."; } catch { msg.textContent = "Ripristino non riuscito."; }
 });
 $("#pag-body").addEventListener("click", async e => {
+  const cl = e.target.closest("[data-pag-clona]");
+  if (cl) { const r = regPaghe().find(x => x.id === cl.dataset.pagClona); if (!r) return; $("#pag-mese").value = String(r.paghe.mese); $("#pag-tipo").value = pagTipo(r.paghe); $("#pag-msg").textContent = ""; pagCarica(); pagClonaApri(); return; }
   const ap = e.target.closest("[data-pag-apri]");
   if (ap) { const r = regPaghe().find(x => x.id === ap.dataset.pagApri); if (!r) return; $("#pag-mese").value = String(r.paghe.mese); $("#pag-tipo").value = pagTipo(r.paghe); pagCarica(); $("#pag-form").scrollIntoView({ behavior: "smooth" }); return; }
   const b = e.target.closest("[data-pag-netto]"); if (!b) return;
