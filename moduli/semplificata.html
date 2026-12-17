@@ -3746,7 +3746,7 @@ function saldiPowerBilancio(rows) {
     const x = numCella(r[iImp]); if (!x || Math.abs(x.n) < 0.005) continue;
     const lato = /^(ATTIV|COST)/.test(sez) ? 1 : /^(PASSIV|RICAV)/.test(sez) ? -1 : 0; if (!lato) continue;
     const net = r2(x.n * lato);
-    out.push({ cod, descr: String(r[iDes] ?? "").trim() || cod, dare: net > 0 ? net : 0, avere: net < 0 ? -net : 0, blu: true });
+    out.push({ cod, descr: String(r[iDes] ?? "").trim() || cod, dare: net > 0 ? net : 0, avere: net < 0 ? -net : 0, blu: true, sez: /^(ATTIV|PASSIV)/.test(sez) ? "P" : "E" });
   }
   out.powerBilancio = true;
   return out;
@@ -3934,7 +3934,7 @@ function chiudiCE() {
 /* risultato del periodo già compreso nel patrimonio netto (Blustring lo somma a "Utile (Perdita) da destinare"):
    - in corso d'anno, con anche i conti economici, si toglie dal conto del patrimonio netto, altrimenti conterebbe due volte;
    - in apertura, se lo stato patrimoniale quadra già, la riga di utile o perdita ricavata dai conti economici non serve */
-function sistemaRisultato() {
+function sistemaRisultato(forza) {
   const tot = r2(RIP.saldi.reduce((a, s) => a + ripNet(s), 0));
   if (RIP.tipo === "apertura") {
     const a = RIP.saldi.find(s => s.auto === "ce");
@@ -3944,9 +3944,13 @@ function sistemaRisultato() {
     }
     return null;
   }
-  const ceNet = r2(RIP.saldi.filter(s => contoOk(s.conto) && conto(s.conto)?.t === "E").reduce((a, s) => a + ripNet(s), 0));
+  // natura del conto: dalla sezione del file (PowerBilancio) o, in mancanza, dal piano dei conti
+  const nat = s => s.sez || (contoOk(s.conto) ? conto(s.conto)?.t : "");
+  let ceNet = r2(RIP.saldi.filter(s => nat(s) === "E").reduce((a, s) => a + ripNet(s), 0));
+  // con il tasto: la differenza intera è il risultato del periodo, anche se qualche conto è collegato a un conto di natura diversa
+  if (forza && Math.abs(tot) >= 0.01) ceNet = tot;
   if (Math.abs(ceNet) < 0.01 || Math.abs(tot - ceNet) >= 0.01) return null;
-  const pn = RIP.saldi.filter(s => contoOk(s.conto) && conto(s.conto)?.t === "P" && /utile|perdit|risultat/i.test(`${s.descr} ${descConto(s.conto)}`));
+  const pn = RIP.saldi.filter(s => nat(s) === "P" && /utile|perdit|risultat/i.test(`${s.descr} ${contoOk(s.conto) ? descConto(s.conto) : ""}`));
   const x = pn.find(s => /destinar/i.test(s.descr)) || pn.find(s => /eserciz|periodo/i.test(s.descr)) || pn[0];
   if (!x) return null;
   const prima = ripNet(x), dopo = r2(prima - ceNet);
@@ -3964,7 +3968,7 @@ async function caricaSaldi(files) {
       if (!saldi.length && testo) saldi = await agenteSaldi(f.name, testo);
       if (!saldi.length) { ripMsg(`${f.name}: nessun saldo riconosciuto. Servono le colonne conto, descrizione e dare/avere o saldo`, "err"); continue; }
       const mb = { ...BLU_S1, ...(aziendaCorrente()?.mappaBlustring || {}) };
-      for (const s of saldi) RIP.saldi.push({ id: uid(), orig: s.cod, descr: s.descr, conto: s.blu && contoOk(mb[s.cod]) ? mb[s.cod] : mappaConto(s.cod, s.descr), dare: s.dare, avere: s.avere });
+      for (const s of saldi) RIP.saldi.push({ id: uid(), orig: s.cod, descr: s.descr, conto: s.blu && contoOk(mb[s.cod]) ? mb[s.cod] : mappaConto(s.cod, s.descr), dare: s.dare, avere: s.avere, ...(s.sez ? { sez: s.sez } : {}) });
       RIP.dettagli = (RIP.dettagli || []).concat((saldi.dettagli || []).map(d => ({ tipo: /^11/.test(d.padre) ? "C" : "F", nome: d.nome, codAn: d.codAn, importo: /^11/.test(d.padre) ? d.net : r2(-d.net) })));
       RIP.file = f.name;
       const ce = RIP.tipo === "apertura" ? chiudiCE() : null;
@@ -4074,15 +4078,17 @@ function renderRip() {
   $("#rip-saldi-body").innerHTML = RIP.saldi.length ? RIP.saldi.map(s => {
     const x = conto(s.conto), ok = contoOk(s.conto), econ = RIP.tipo === "apertura" && x?.t === "E";
     return `<tr data-id="${s.id}"><td><input type="checkbox" data-selr${selRS.has(s.id) ? " checked" : ""} aria-label="Seleziona il saldo"></td><td><span class="mono">${esc(s.orig || "–")}</span><div class="sub">${esc(s.descr || "")}</div></td>
-      <td><input class="cf mono" data-conto data-k="conto" value="${esc(s.conto)}" placeholder="Cerca conto" aria-label="Conto del piano S1" style="width:130px"><div class="sub">${ok ? esc(x.d) + (s.agente ? ` <span class="pill src">agente</span>` : "") + (econ ? ` <span class="pill bassa">economico</span>` : "") : s.conto ? `<span class="pill bassa">conto non valido</span>` : `<span class="pill media">da collegare</span>`}</div></td>
+      <td><input class="cf mono" data-conto data-k="conto" value="${esc(s.conto)}" placeholder="Cerca conto" aria-label="Conto del piano S1" style="width:130px"><div class="sub">${ok ? esc(x.d) + (s.agente ? ` <span class="pill src">agente</span>` : "") + (econ ? ` <span class="pill bassa">economico</span>` : "") + (s.sez && x && s.sez !== x.t ? ` <span class="pill bassa" title="Nel bilancio caricato è un conto ${s.sez === "E" ? "economico (costo o ricavo)" : "patrimoniale"}">${s.sez === "E" ? "è un costo o ricavo: scegli un conto economico" : "è patrimoniale: scegli un conto patrimoniale"}</span>` : "") : s.conto ? `<span class="pill bassa">conto non valido</span>` : `<span class="pill media">da collegare</span>`}</div></td>
       <td class="num"><input class="cf num" type="number" step="0.01" min="0" data-k="dare" value="${s.dare || ""}" aria-label="Dare" style="width:120px"></td>
       <td class="num"><input class="cf num" type="number" step="0.01" min="0" data-k="avere" value="${s.avere || ""}" aria-label="Avere" style="width:120px"></td>
       <td><button class="btn small" type="button" data-del aria-label="Elimina riga">Elimina</button></td></tr>`;
   }).join("") : `<tr><td colspan="6" class="empty">Nessun saldo: carica il bilancio di verifica o aggiungi le righe a mano.</td></tr>`;
   const nCE = RIP.tipo === "apertura" ? RIP.saldi.filter(s => contoOk(s.conto) && conto(s.conto)?.t === "E").length : 0;
+  const nNat = RIP.saldi.filter(s => s.sez && contoOk(s.conto) && conto(s.conto)?.t !== s.sez).length;
   const diffBtn = Math.abs(t.diff) >= 0.01 && RIP.saldi.length ? (RIP.tipo === "apertura"
-    ? ` <button class="btn small" type="button" id="rip-diff">Imputa a ${t.diff > 0 ? "utile" : "perdita"} d'esercizio</button>` : "") : "";
-  $("#rip-saldi-foot").innerHTML = RIP.saldi.length ? `${nCE ? `<tr><td colspan="6"><span class="err">${nCE} conti economici</span> non vanno nella riapertura <button class="btn small" type="button" id="rip-chiudice">Chiudili a utile o perdita d'esercizio</button></td></tr>` : ""}<tr><td colspan="3">Totale · ${RIP.saldi.length} ${RIP.saldi.length === 1 ? "conto" : "conti"}${Math.abs(t.diff) >= 0.01 ? ` · <span class="err">differenza ${num(Math.abs(t.diff))} in ${t.diff > 0 ? "dare" : "avere"}</span>${diffBtn}` : ` · <span class="ok">in quadratura</span>`}</td><td class="num">${num(t.d)}</td><td class="num">${num(t.a)}</td><td></td></tr>` : "";
+    ? ` <button class="btn small" type="button" id="rip-diff">Imputa a ${t.diff > 0 ? "utile" : "perdita"} d'esercizio</button>`
+    : ` <button class="btn small" type="button" id="rip-risultato" title="Il risultato del periodo è già nei conti economici: si toglie dal conto di utile o perdita del patrimonio netto">Togli il risultato del periodo dal patrimonio netto</button>`) : "";
+  $("#rip-saldi-foot").innerHTML = RIP.saldi.length ? `${nNat ? `<tr><td colspan="6"><span class="err">${nNat === 1 ? "Un conto è collegato" : nNat + " conti sono collegati"} a un conto del piano di natura diversa</span> (un costo o ricavo su un conto patrimoniale o viceversa), per una corrispondenza salvata in precedenza: correggilo nella riga segnata.</td></tr>` : ""}${nCE ? `<tr><td colspan="6"><span class="err">${nCE} conti economici</span> non vanno nella riapertura <button class="btn small" type="button" id="rip-chiudice">Chiudili a utile o perdita d'esercizio</button></td></tr>` : ""}<tr><td colspan="3">Totale · ${RIP.saldi.length} ${RIP.saldi.length === 1 ? "conto" : "conti"}${Math.abs(t.diff) >= 0.01 ? ` · <span class="err">differenza ${num(Math.abs(t.diff))} in ${t.diff > 0 ? "dare" : "avere"}</span>${diffBtn}` : ` · <span class="ok">in quadratura</span>`}</td><td class="num">${num(t.d)}</td><td class="num">${num(t.a)}</td><td></td></tr>` : "";
   const ps = RIP.partite.slice().sort((a, b) => a.tipo.localeCompare(b.tipo) || String(a.nome).localeCompare(String(b.nome), "it") || String(a.data).localeCompare(String(b.data)));
   $("#rip-partite-body").innerHTML = ps.length ? ps.map(p => `<tr data-id="${p.id}">
       <td><input type="checkbox" data-selr${selRP.has(p.id) ? " checked" : ""} aria-label="Seleziona la partita"></td>
@@ -4224,6 +4230,12 @@ $("#rip-saldi-body").addEventListener("conto", e => { const tr = e.target.closes
 $("#rip-saldi-body").addEventListener("click", e => { if (!e.target.closest("[data-del]")) return; const id = e.target.closest("tr").dataset.id; RIP.saldi = RIP.saldi.filter(x => x.id !== id); ripSalva(); renderRip(); });
 $("#rip-saldi-foot").addEventListener("click", e => {
   if (e.target.id === "rip-chiudice") { const ce = chiudiCE(); ripSalva(); renderRip(); if (ce) ripMsg(`${ce.n} conti economici chiusi a ${ce.utile ? "utile" : "perdita"} d'esercizio per ${eur(Math.abs(ce.net))}`, "ok"); return; }
+  if (e.target.id === "rip-risultato") {
+    const r = sistemaRisultato(true);
+    if (r) { ripSalva(); renderRip(); ripMsg(r.msg.charAt(0).toUpperCase() + r.msg.slice(1), "ok"); }
+    else { const t = ripTotali(); ripMsg(`La differenza di ${eur(Math.abs(t.diff))} non si può togliere: manca il conto di utile o perdita del patrimonio netto. Aggiungi la riga del conto «Utile (Perdita) da destinare» o ricarica il bilancio con «Svuota i saldi caricati»`, "err"); }
+    return;
+  }
   if (e.target.id !== "rip-diff") return;
   const t = ripTotali();
   RIP.saldi.push({ id: uid(), orig: "", descr: "Risultato dell'esercizio precedente non ancora destinato", conto: t.diff > 0 ? RIP_CONTI.utile : RIP_CONTI.perdita, dare: t.diff < 0 ? -t.diff : 0, avere: t.diff > 0 ? t.diff : 0 });
