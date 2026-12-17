@@ -2491,6 +2491,7 @@ const RE_IMP_EC = /^[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}[-+]?$/;
 const isoEc = s => { const m = String(s).match(RE_DATA_EC); if (!m) return ""; const y = m[3].length === 2 ? "20" + m[3] : m[3]; return ISO(`${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`) ? `${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : ""; };
 const impEc = s => { const neg = /^-|-$/.test(s); const v = r2(Number(String(s).replace(/[-+]/g, "").replace(/\./g, "").replace(",", "."))); return neg ? -v : v; };
 const COL_USCITE = /^(DARE|USCITE|ADDEBITI|ADDEBITO|DEBITO|DEBITI|PAGAMENTI|PRELEVAMENTI)$/i, COL_ENTRATE = /^(AVERE|ENTRATE|ACCREDITI|ACCREDITO|CREDITO|CREDITI|VERSAMENTI)$/i, COL_IMPORTO = /^IMPORTO$/i, COL_SALDO = /^SALDO$/i;
+const RE_FINE_MOV_EC = /RIASSUNTO SCALARE|CONTO SCALARE|SALDI PER VALUTA|NUMERI (DEBITORI|CREDITORI)|ELEMENTI PER IL CONTEGGIO|CONTEGGIO DELLE COMPETENZE/;
 function estrattoDaPdf(pagine) {
   const movs = []; let col = null, ini = null, fin = null; const tot = {};
   const testo = r => r.t.map(t => t.s).join(" ");
@@ -2514,6 +2515,8 @@ function estrattoDaPdf(pagine) {
         const b = t => t ? { x1: t.x, x2: t.x2 } : null, tS = r.t.find(t => COL_SALDO.test(t.s) && t.x > Math.max(tU?.x || 0, tE?.x || 0, tI?.x || 0));
         col = { out: b(tU), in: b(tE), imp: tU && tE ? null : b(tI), saldo: b(tS) }; cur = riporto; continue;
       }
+      // fine dell'elenco movimenti: riassunto scalare, numeri per valuta, competenze (non sono movimenti)
+      if (RE_FINE_MOV_EC.test(su)) { col = null; cur = null; continue; }
       // date iniziali della riga (a sinistra delle colonne degli importi, se la descrizione sta a destra)
       const limDate = col ? Math.min(col.out?.x1 ?? 1e9, col.in?.x1 ?? 1e9, col.imp?.x1 ?? 1e9) : 1e9;
       const lead = []; for (const t of r.t) { if (RE_DATA_EC.test(t.s) && lead.length < 3 && t.x < limDate && (!cur || t.x < cur.x0 - 6)) lead.push(t); else break; }
@@ -2573,7 +2576,8 @@ async function gestisciBanca(files) {
             await accoda(proposteMovimenti(movimenti(), contoBanca, "banca", f.name).map(p => (p.anomalie.push("Lettura del PDF non verificata con i saldi: controlla data e importo"), p))); continue;
           }
           if (ec.movs.length) log(f.name, `Lettura per colonne non verificata con i saldi (${ec.movs.length} movimenti): passo l'estratto all'agente`, "work");
-          await agenteBanca(f.name, testoImpaginato(pagine), null, contoBanca, ec);
+          const pagMov = pagine.filter(p => !p.some(r => RE_FINE_MOV_EC.test(r.t.map(t => t.s).join(" ").toUpperCase())) || p.some(r => r.t.some(t => COL_USCITE.test(t.s)) && r.t.some(t => COL_ENTRATE.test(t.s))));
+          await agenteBanca(f.name, testoImpaginato(pagMov.length ? pagMov : pagine), null, contoBanca, ec);
         }
         else if (S.imgLimits) await agenteBanca(f.name, "", await immaginiPdf(pdf, Math.min(S.imgLimits.maxCount, 5)), contoBanca);
         else throw new Error("PDF scansionato: in questa vista l'agente non può leggere immagini");
@@ -2674,7 +2678,8 @@ ${ctx.storia.length ? `Movimenti simili registrati in passato (descrizione → c
   let o = [];
   for (let i = 0; i < blocchi.length; i++) {
     const parte = blocchi.length > 1 ? `${i + 1} di ${blocchi.length}` : "", et = parte ? `${name} (parte ${parte})` : name;
-    const r = await chiediJson(et, promptBanca(blocchi[i], !!images, parte), images, 64000);
+    let r = await chiediJson(et, promptBanca(blocchi[i], !!images, parte), images, 64000);
+    if (!Array.isArray(r) && parte) { log(et, "Parte non letta: secondo tentativo", "work"); r = await chiediJson(et, promptBanca(blocchi[i], !!images, parte), images, 64000); }
     if (Array.isArray(r)) o = o.concat(r); else if (parte) log(et, "Parte non letta dall'agente: riprova", "err");
   }
   const arr = s => Array.isArray(s) ? s.map(x => String(x || "").trim()).filter(Boolean).slice(0, 10) : (s ? [String(s)] : []);
