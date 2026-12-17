@@ -3895,7 +3895,7 @@ function partiteDaRighe(rows, tipo) {
   for (let h = 0; h < Math.min(rows.length, 60); h++) {
     const H = rows[h].map(normH);
     const c = {
-      nome: H.findIndex(x => /ragione|nominativo|denominaz|^cliente|^fornitore|intestatario|anagrafica|^descrizione/.test(x)),
+      nome: H.findIndex(x => /ragione|nominativo|denominaz|^cliente|^fornitore|intestatario|anagrafica|^soggetto|^descrizione/.test(x)),
       piva: H.findIndex(x => /p\.? ?iva|partita iva/.test(x)), cf: H.findIndex(x => /codice fiscale|^c\.? ?f\.?$/.test(x)),
       num: H.findIndex(x => /^n(\.|°|um)|numero|^documento|^fattura|^doc\.?$|^rif/.test(x) && !/data/.test(x)),
       data: H.findIndex(x => /^data( doc| fatt| emiss| documento)?\.?$|data (doc|fatt|emiss)/.test(x)),
@@ -3905,10 +3905,15 @@ function partiteDaRighe(rows, tipo) {
     if (c.nome < 0 || c.imp < 0) continue;
     const out = [];
     for (const r of rows.slice(h + 1)) {
-      const nome = String(r[c.nome] ?? "").trim(), imp = numCella(r[c.imp]);
+      // "amp" è il resto di "&amp;" negli export di Blustring
+      const nome = String(r[c.nome] ?? "").trim().replace(/\s+amp\s+/g, " & ").replace(/\s{2,}/g, " "), imp = numCella(r[c.imp]);
       if (!nome || !imp || !imp.n || /^total/i.test(nome)) continue;
+      // colonna documento descrittiva (scadenzario di Blustring): "fattura n° 4197 del 30/11/2026", "Nota credito n° 107 del 11/06/2026"
+      let numero = c.num >= 0 ? String(r[c.num] ?? "").trim() : "", data = c.data >= 0 ? dataCella(r[c.data]) || "" : "";
+      const md = numero.match(/\bn(?![a-z])[^\sa-z0-9]{0,2}\s*(.+?)\s+del\s+(\d{1,2}\/\d{1,2}\/\d{4})/i);
+      if (md) { numero = md[1].replace(/^-/, "").trim(); if (!data) data = dataCella(md[2]) || ""; }
       out.push({ id: uid(), tipo, nome, piva: c.piva >= 0 ? soloCifre(r[c.piva]) : "", cf: c.cf >= 0 ? String(r[c.cf] ?? "").trim().toUpperCase() : "",
-        numero: c.num >= 0 ? String(r[c.num] ?? "").trim() : "", data: c.data >= 0 ? dataCella(r[c.data]) || "" : "", scadenza: c.scad >= 0 ? dataCella(r[c.scad]) || "" : "",
+        numero, data, scadenza: c.scad >= 0 ? dataCella(r[c.scad]) || "" : "",
         importo: imp.segno === (tipo === "C" ? "A" : "D") ? -Math.abs(imp.n) : imp.n });
     }
     if (out.length) return out;
@@ -3994,6 +3999,17 @@ async function partiteBlustring(f, tipoSel) {
   out.blustring = true;
   return out;
 }
+/* clienti o fornitori: dal nome del file, altrimenti dai nominativi già in anagrafica, altrimenti dalla scelta nella pagina */
+function tipoFile(nomeFile, righe, tipoSel) {
+  if (/client/i.test(nomeFile)) return "C";
+  if (/fornit/i.test(nomeFile)) return "F";
+  const prova = partiteDaRighe(righe, tipoSel); if (!prova.length) return tipoSel;
+  const n = { C: 0, F: 0 };
+  for (const x of prova) for (const k of ["C", "F"]) if (trovaAnag(k, { nome: x.nome })) n[k]++;
+  if (n.F >= 3 && n.F >= 2 * n.C) return "F";
+  if (n.C >= 3 && n.C >= 2 * n.F) return "C";
+  return tipoSel;
+}
 async function caricaPartite(files) {
   if (!aziendaCorrente()) return ripMsg("Crea prima l'azienda nella scheda Azienda", "err");
   const tipo = $("#rip-ptipo").value;
@@ -4003,7 +4019,7 @@ async function caricaPartite(files) {
       let p = /\.(xlsx?|ods)$/i.test(f.name) ? await partiteBlustring(f, tipo) : null;
       if (!p) {
         const { righe, testo } = await righeDaFile(f);
-        p = partiteDaRighe(righe, tipo);
+        p = partiteDaRighe(righe, tipoFile(f.name, righe, tipo));
         if (!p.length && testo) p = await agentePartite(f.name, testo, tipo);
       }
       if (!p.length) { ripMsg(`${f.name}: nessuna partita riconosciuta. Servono almeno le colonne nominativo e importo residuo`, "err"); continue; }
