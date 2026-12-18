@@ -6711,12 +6711,27 @@ function bluCalcola() {
 /* saldi al 1° gennaio = stato patrimoniale di Blustring alla data dei saldi meno i movimenti dell'anno fino a quella data */
 function bluApertura() {
   if (!BLU.bil || !BLU.C || !BLU.ric) return null;
+  const a = bluApertura1(false);
+  if (!a || Math.abs(a.diff) < 0.01) return a;
+  // stampe esportate in momenti diversi: il libro giornale CSV contiene movimenti che non sono nel mastrino giornale né nel
+  // bilancio (es. le paghe registrate dopo). Si ricavano i saldi dalle registrazioni del mastrino, le stesse che si importano:
+  // se così quadrano, si usano e si elencano i conti con movimenti in più nel CSV
+  const b = bluApertura1(true);
+  if (!b || Math.abs(b.diff) >= 0.01) return a;
+  const tipi = bluCliTipo(), al = BLU.ric.ultima, escluse = new Set((BLU.ric.chiusure || []).map(R => `${R.data}|${bluNd(R.desc)}`));
+  const dif = new Map(), nome = new Map(), add = (k, d, v) => { dif.set(k, (dif.get(k) || 0) + v); if (!nome.has(k)) nome.set(k, d); };
+  for (const r of BLU.C) if (r.data && r.data <= al && !escluse.has(`${r.data}|${bluNd(r.desc)}`)) { const t = tipi.get(r.cod); t ? add(t, t === "C" ? "Clienti" : "Fornitori", r.dare - r.avere) : add(bluNc(r.dconto), r.dconto, r.dare - r.avere); }
+  for (const R of BLU.ric.regs) if (R.data <= al) for (const x of R.righe) { const t = tipi.get(x.cod), d = x.dconto || BLU.pdc?.[x.cod]?.d || x.cod; t ? add(t, t === "C" ? "Clienti" : "Fornitori", x.avere - x.dare) : add(bluNc(d), d, x.avere - x.dare); }
+  b.soloCsv = [...dif].filter(([, v]) => Math.abs(v) >= 0.01).map(([k, v]) => ({ d: nome.get(k), v: r2(v) })).sort((x, y) => Math.abs(y.v) - Math.abs(x.v));
+  return b;
+}
+function bluApertura1(daRegs) {
   const al = BLU.ric.ultima, tipi = bluCliTipo(), movNc = new Map(); let movC = 0, movF = 0;
-  const escluse = new Set((BLU.ric.chiusure || []).map(R => `${R.data}|${bluNd(R.desc)}`));
-  for (const r of BLU.C) {
-    if (!r.data || r.data > al || escluse.has(`${r.data}|${bluNd(r.desc)}`)) continue;
-    const v = r.dare - r.avere, t = tipi.get(r.cod);
-    if (t === "C") movC += v; else if (t === "F") movF += v; else { const k = bluNc(r.dconto); movNc.set(k, (movNc.get(k) || 0) + v); }
+  const conta = (cod, dconto, v) => { const t = tipi.get(cod); if (t === "C") movC += v; else if (t === "F") movF += v; else { const k = bluNc(dconto); movNc.set(k, (movNc.get(k) || 0) + v); } };
+  if (daRegs) { for (const R of BLU.ric.regs) if (R.data <= al) for (const x of R.righe) conta(x.cod, x.dconto || BLU.pdc?.[x.cod]?.d || "", x.dare - x.avere); }
+  else {
+    const escluse = new Set((BLU.ric.chiusure || []).map(R => `${R.data}|${bluNd(R.desc)}`));
+    for (const r of BLU.C) if (r.data && r.data <= al && !escluse.has(`${r.data}|${bluNd(r.desc)}`)) conta(r.cod, r.dconto, r.dare - r.avere);
   }
   const saldi = [];
   for (const [c, b] of Object.entries(BLU.bil)) {
@@ -6754,7 +6769,7 @@ function bluApertura() {
       diff = r2(saldi.reduce((s, y) => s + y.ini, 0));
     }
   }
-  return { saldi, diff, al, utileTolto };
+  return { saldi, diff, al, utileTolto, soloCsv: [] };
 }
 function bluControlloCE() {
   if (!BLU.bil || !BLU.ric) return null;
@@ -6942,6 +6957,7 @@ function renderBlu() {
   if (R && (nCli.size || nFor.size)) righe.push(`<div><span>Clienti e fornitori movimentati</span><span class="mono">${nCli.size} clienti · ${nFor.size} fornitori</span></div>`);
   if (ce) righe.push(`<div><span>Controllo del conto economico con il bilancio di Blustring (${ce.n} conti)</span><span class="mono">${ce.diff.length ? `<span class="err">${ce.diff.length} differenze</span>` : `<span class="ok">identico</span>`} · risultato ${eur(ce.utile)}</span></div>`);
   if (ape?.utileTolto) righe.push(`<div><span>Il bilancio di Blustring al ${itDate(ape.al)} comprende il risultato del periodo (${eur(ape.utileTolto.utile)}) nel conto ${esc(ape.utileTolto.cod)} ${esc(ape.utileTolto.d)}: per i saldi al 1° gennaio è stato tolto</span><span></span></div>`);
+  if (ape?.soloCsv?.length) righe.push(`<div><span><span class="pill media">da verificare</span> Il libro giornale CSV contiene movimenti che non sono nel mastrino giornale né nel bilancio di verifica: le stampe sono state esportate da Blustring in momenti diversi. I saldi al 1° gennaio sono ricavati dalle registrazioni del mastrino (quelle che si importano) e quadrano; i movimenti in più non si importano: registrali a mano dopo l'importazione, oppure riesporta mastrino giornale, libro giornale e bilancio nello stesso momento. Conti interessati: ${ape.soloCsv.slice(0, 14).map(x => `${esc(x.d)} ${num(x.v)}`).join(" · ")}${ape.soloCsv.length > 14 ? ` · e altri ${ape.soloCsv.length - 14}` : ""}</span><span></span></div>`);
   if (ape) righe.push(`<div><span>Saldi patrimoniali al 1° gennaio ricavati dal bilancio al ${itDate(ape.al)}</span><span class="mono">${ape.saldi.length} conti · ${Math.abs(ape.diff) < 0.01 ? `<span class="ok">in quadratura</span>` : `<span class="err">differenza ${num(ape.diff)}</span>`}</span></div>`);
   else if (R) righe.push(`<div><span>Saldi al 1° gennaio</span><span class="mono">carica il bilancio di verifica (stato patrimoniale) per riprenderli</span></div>`);
   if (BLU.part.length) righe.push(`<div><span>Partite di clienti e fornitori con incassi e pagamenti da abbinare</span><span class="mono">${BLU.part.length} documenti</span></div>`);
