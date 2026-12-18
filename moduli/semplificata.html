@@ -307,6 +307,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
       <label class="fld" for="sel-anno">Esercizio<select id="sel-anno"></select></label>
     </div>
   </header>
+  <div id="az-avviso" class="notice err" hidden style="margin:0 0 12px"></div>
   <div class="app">
 
   <!-- ACQUISIZIONE -->
@@ -376,6 +377,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
         <h2 id="pn-titolo">Prima nota</h2><span class="spacer"></span>
         <label class="fld" for="pn-mese">Mese<select id="pn-mese"></select></label>
         <label class="fld" for="pn-causale">Causale<select id="pn-causale"></select></label>
+        <label class="fld" for="pn-origine">Origine<select id="pn-origine"><option value="">Tutte</option></select></label>
         <label class="fld" for="pn-cerca">Cerca<input id="pn-cerca" placeholder="Numero, controparte, conto"></label>
         <button class="btn small pri" id="btn-nuova">Nuova registrazione</button>
         <button class="btn small" id="btn-csv-pn">Esporta prima nota (CSV)</button>
@@ -2566,6 +2568,7 @@ function estrattoDaPdf(pagine) {
   return { movs: movs.map(({ x0, y, ...m }) => ({ ...m, descr: m.descr.replace(/\s+/g, " ").trim() })), colonne: !!col, ok: movs.length > 0 && (okSaldi || okTot), okSaldi, okTot, ini, fin, ent, usc, tot };
 }
 async function gestisciBanca(files) {
+  if (bloccoCliente(t => log("Estratto conto", t, "err"))) return;
   const az = aziendaCorrente(); if (!az) return log("Banca", "Crea prima l'azienda", "err");
   const contoBanca = $("#sel-banca").value;
   if (!contoOk(contoBanca)) return log("Banca", "Scegli il conto bancario", "err");
@@ -2825,7 +2828,30 @@ function renderAcqKpi() {
     <div class="kpi"><span class="l">Partite aperte</span><span class="v">${eur(apertiC)}</span><span class="s">da incassare · ${eur(Math.abs(apertiF))} da pagare</span></div>
     <div class="kpi ${prossimo ? "warn" : ""}"><span class="l">Prossimo versamento IVA</span><span class="v">${prossimo ? eur(prossimo.versare) : "–"}</span><span class="s">${prossimo ? `Codice ${prossimo.cod} entro il ${prossimo.scad}` : az.periodicita ? "Nessun versamento in scadenza" : "Indica la periodicità IVA"}</span></div>`;
 }
+/* nel portale l'azienda della contabilità deve essere il cliente attivo: altrimenti importazioni e registrazioni finiscono nell'azienda sbagliata */
+function clientePortale() {
+  try { const P = window.parent !== window && window.parent.PORTALE; if (!P || !P.attivo || !P.clienti) return null; const id = P.attivo(); return id ? P.clienti().find(c => c.id === id) || null : null; } catch { return null; }
+}
+function fuoriCliente() {
+  const c = clientePortale(), az = aziendaCorrente(); if (!c || !az) return null;
+  const cifre = x => String(x || "").replace(/\s/g, "").toUpperCase(), ka = [az.piva, az.cf].map(cifre).filter(Boolean), kc = [c.piva, c.cf].map(cifre).filter(Boolean);
+  const link = SEMPL ? c.sempId : c.ordId;
+  if (link === az.id || ka.some(k => kc.includes(k))) return null;
+  return { c, nome: c.denominazione || [c.cognome, c.nome].filter(Boolean).join(" ") || c.cf || "cliente attivo" };
+}
+function bloccoCliente(msgFn) {
+  const x = fuoriCliente(); if (!x) return false;
+  msgFn(`Stai lavorando su ${aziendaCorrente().denominazione}, ma il cliente attivo del portale è ${x.nome}: passa all'azienda giusta (avviso in alto) o cambia il cliente attivo prima di continuare.`);
+  return true;
+}
+function renderAvvisoCliente() {
+  const el = $("#az-avviso"); if (!el) return;
+  const x = fuoriCliente();
+  el.hidden = !x;
+  if (x) el.innerHTML = `<div class="row" style="flex-wrap:wrap;gap:10px"><span><strong>Attenzione:</strong> la contabilità è aperta su <strong>${esc(aziendaCorrente().denominazione)}</strong>, ma il cliente attivo del portale è <strong>${esc(x.nome)}</strong>. Le registrazioni andrebbero nell'azienda sbagliata.</span><span class="spacer"></span><button type="button" class="btn small pri" id="az-avviso-vai">Passa a ${esc(x.nome)}</button></div>`;
+}
 function renderAll() {
+  renderAvvisoCliente();
   if (isProf(aziendaCorrente()) !== PDC_MODO) ricostruisciPdc();
   renderSelettori(); renderStato(); renderCoda(); renderAcqKpi(); renderTab();
   if (S.tab !== "az" || !$("#az-form").contains(document.activeElement)) renderAzienda();
@@ -3058,13 +3084,35 @@ async function registraLista(list) {
 }
 
 /* ---------- prima nota ---------- */
+/* origine di una registrazione: importazione o ripresa (stesso lotto), file di provenienza, oppure il modo in cui è nata */
+const FONTI_PN = { manuale: "Inserite a mano", xml: "Fatture XML", banca: "Estratti conto", blustring: "Blustring", profis: "Profis", paghe: "Paghe", agente: "Agente" };
+function originePN(r) {
+  const az = aziendaCorrente();
+  if (r.ripresaId) {
+    if (az?.ripresa?.id === r.ripresaId) return { k: "R:" + r.ripresaId, n: az.ripresa.blustring ? "Importazione Blustring" : "Ripresa saldi" };
+    const ib = (az?.importRegBlu || []).find(x => x.id === r.ripresaId); if (ib) return { k: "R:" + r.ripresaId, n: `Registri IVA Blustring (${ib.file})` };
+    return { k: "R:" + r.ripresaId, n: r.fonte === "blustring" ? "Importazione Blustring (non più collegata)" : "Importazione o ripresa (non più collegata)" };
+  }
+  if (r.file) return { k: "F:" + r.file, n: `File ${r.file}` };
+  if (r.causale === "PAGHE") return { k: "S:paghe", n: "Paghe" };
+  if (r.causale === "F24") return { k: "S:f24", n: "Versamenti F24" };
+  return { k: "S:" + (r.fonte || "manuale"), n: FONTI_PN[r.fonte || "manuale"] || r.fonte };
+}
+function renderOriginiPN() {
+  const sel = $("#pn-origine"); if (!sel) return;
+  const cur = sel.value, m = new Map();
+  for (const r of S.regs) { const o = originePN(r), x = m.get(o.k) || { ...o, c: 0, da: r.dataReg, a: r.dataReg }; x.c++; if (r.dataReg < x.da) x.da = r.dataReg; if (r.dataReg > x.a) x.a = r.dataReg; m.set(o.k, x); }
+  sel.innerHTML = `<option value="">Tutte</option>` + [...m.values()].sort((a, b) => b.c - a.c).map(o => `<option value="${esc(o.k)}">${esc(o.n)} · ${o.c} reg. (${itDate(o.da)}${o.a !== o.da ? " – " + itDate(o.a) : ""})</option>`).join("");
+  sel.value = m.has(cur) ? cur : "";
+}
 function filtroPN() {
-  const m = $("#pn-mese").value, c = $("#pn-causale").value, q = $("#pn-cerca").value.trim().toLowerCase();
-  return S.regs.filter(r => (!m || r.dataReg.slice(5, 7) === m) && (!c || r.causale === c) &&
+  const m = $("#pn-mese").value, c = $("#pn-causale").value, q = $("#pn-cerca").value.trim().toLowerCase(), o = $("#pn-origine")?.value || "";
+  return S.regs.filter(r => (!m || r.dataReg.slice(5, 7) === m) && (!c || r.causale === c) && (!o || originePN(r).k === o) &&
     (!q || [r.numDoc, r.descr, r.anagNome, ...r.righe.map(x => x.conto + " " + descConto(x.conto))].join(" ").toLowerCase().includes(q)))
     .sort((a, b) => (a.dataReg + a.creato).localeCompare(b.dataReg + b.creato));
 }
 function renderPN() {
+  renderOriginiPN();
   const az = aziendaCorrente();
   $("#pn-titolo").textContent = az ? `Prima nota ${S.anno}` : "Prima nota";
   const list = filtroPN(), tb = $("#pn-body");
@@ -4167,6 +4215,7 @@ async function anagPer(tipo, nome, piva, cf) {
   await store.put("anagrafiche", a); if (!S.anag.some(x => x.id === a.id)) S.anag.push(a); return a;
 }
 async function registraRipresa() {
+  if (bloccoCliente(t => ripMsg(t, "err"))) return;
   const err = ripErrori(); if (err.length) return ripMsg(err[0], "err");
   ripInCorso = true; renderRip();
   const az = aziendaCorrente(), rid = uid(), data = RIP.data, ap = RIP.tipo === "apertura", t = ripTotali();
@@ -6960,6 +7009,7 @@ function bluCausale(R, cli, desc) {
   return "GEN";
 }
 async function bluImporta() {
+  if (bloccoCliente(t => bluMsg(t, "err"))) return;
   const err = bluErrori(); if (err.length) return bluMsg(err[0], "err");
   bluInCorso = true; renderBlu();
   const az = aziendaCorrente(), rid = uid(), adesso = new Date().toISOString(), tipi = bluCliTipo(), anno = S.anno;
@@ -8463,6 +8513,7 @@ async function briCarica(files) {
   briMsg(letti.join(" · "), letti.some(x => /non |leggibile/.test(x)) ? "work" : "ok");
 }
 async function briImporta() {
+  if (bloccoCliente(t => briMsg(t, "err"))) return;
   const conti = briConti(), err = briErrori(conti); if (err.length) return briMsg(err[0], "err");
   briInCorso = true; renderBri();
   const msg = t => { const el = $("#bri-imp-msg"); if (el) el.textContent = t; };
@@ -8833,6 +8884,12 @@ function controllaAzienda(o) {
 
 /* ---------- eventi ---------- */
 $$(".tab").forEach(b => b.addEventListener("click", () => apriTab(b.dataset.tab)));
+$("#az-avviso").addEventListener("click", e => {
+  if (e.target.id !== "az-avviso-vai") return;
+  const x = fuoriCliente(); if (!x) return;
+  const r = window.portaleSeleziona && window.portaleSeleziona({ cf: x.c.cf, piva: x.c.piva, nome: x.nome, ordId: x.c.ordId, sempId: x.c.sempId });
+  if (r === false) $("#az-avviso").querySelector("span").textContent = `${x.nome} non ha ancora un'azienda in questa contabilità: aprila dal portale con il cliente attivo, così viene creata.`;
+});
 $("#sel-az").addEventListener("change", e => { S.aziendaId = e.target.value || null; S.coda = []; S.selCoda.clear(); azNuova = false; azForza = true; subAzienda(); });
 $("#sel-anno").addEventListener("change", e => { S.anno = Number(e.target.value); $("#bil-al").value = ""; subAzienda(); });
 for (const [drop, inp, fn] of [["#drop-doc", "#in-doc", gestisciDocumenti], ["#drop-banca", "#in-banca", gestisciBanca]]) {
@@ -8875,7 +8932,7 @@ $("#bq-registra").addEventListener("click", async () => { await registraLista(S.
 $("#bq-scarta").addEventListener("click", () => { S.coda = S.coda.filter(p => !S.selCoda.has(p.id)); S.selCoda.clear(); renderCoda(); });
 $("#bq-nessuna").addEventListener("click", () => { S.selCoda.clear(); renderCoda(); });
 
-["#pn-mese", "#pn-causale"].forEach(s => $(s).addEventListener("change", renderPN));
+["#pn-mese", "#pn-causale", "#pn-origine"].forEach(s => $(s).addEventListener("change", renderPN));
 $("#pn-cerca").addEventListener("input", renderPN);
 $("#btn-date-reg").addEventListener("click", async e => {
   const b = e.currentTarget, az = aziendaCorrente(); if (!az) return;
