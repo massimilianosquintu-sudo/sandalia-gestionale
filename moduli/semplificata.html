@@ -2024,7 +2024,7 @@ const importoCella = v => typeof v === "number" ? r2(v) : parseImporto(String(v 
 /* controparte letta dalla descrizione dell'operazione */
 function nomeDa(descr, importo) {
   const s = String(descr || "").replace(/\s+/g, " ").trim();
-  const STOP = "(?=\\s+(?:(?:EUR|IBAN|INFO|CRO|TRN|ID|CAUS|CAUSALE|COD|RIF|DATA|BIC|NOTE|PER|NUM|SPESE|COMM|OPERAZIONE|ABI|MANDATO|SALDO|ACCONTO|FATT|FATTURA|FATTURE|FT|DEB|CRED|DEL|IMPORTO)\\b|N[.:]|ABI-CAB)|\\s*$|\\s*[,;]|\\s+\\d+[.,]\\d{2}\\b)";
+  const STOP = "(?=\\s+(?:(?:EUR|IBAN|INFO|CRO|TRN|ID|CAUS|CAUSALE|COD|RIF|DATA|BIC|NOTE|PER|NUM|SPESE|COMM|OPERAZIONE|ABI|MANDATO|SALDO|ACCONTO|FATT|FATTURA|FATTURE|FT|DEB|CRED|DEL|IMPORTO)\\b|N[.:]|ABI-CAB)|\\s*PER\\s*:|\\s*$|\\s*[,;]|\\s+\\d+[.,]\\d{2}\\b)";
   const prove = [
     new RegExp(`(?:a favore di|beneficiario|benef\\.)\\s*[:.]?\\s*(.{2,70}?)${STOP}`, "i"),
     new RegExp(`(?:\\bo\\/c|\\bord\\.?|\\bordinante|\\bda|\\ba)\\s*:\\s*(.{2,70}?)${STOP}`, "i"),
@@ -2150,10 +2150,13 @@ const RE_RIT_BONIFICO = /ritenut[ae]?.{0,30}(bonific|d\.?\s?l\.?\s?78|dl78|art\.
 function ritenutaBonifico(lordo, data) { return r2(Math.abs(lordo) / 1.22 * (String(data || "9999") < "2024-03-01" ? 0.08 : 0.11)); }
 /* accredito al netto della ritenuta riconoscibile dalla descrizione (bonifico per detrazioni o ritenuta citata): importo della
    ritenuta scritto nella descrizione oppure ricavato dal netto (netto = lordo − lordo ÷ 1,22 × 11%) */
-const RE_BONIFICO_DETRAZ = /ritenut|detraz|bonifico parlante|art\.?\s?16\s?-?\s?bis|d\.?\s?l\.?\s?78|dl\s?78|d\.?\s?l\.?\s?63|ecobonus|eco bonus|ristruttur|riqualificaz|risparmio energ|efficientamento|superbonus|sismabonus|bonus mobili|l\.?\s?296|legge 296|119 d\.?l|art\.?\s?119/;
+const RE_BONIFICO_DETRAZ = /ritenut|\brit\.?\s*(11|8|4)\s*%|al netto (della |delle )?rit|l\.?\s?213\/2023|detraz|bonifico parlante|art\.?\s?16\s?-?\s?bis|d\.?\s?l\.?\s?78|dl\s?78|d\.?\s?l\.?\s?63|ecobonus|eco bonus|ristruttur|riqualificaz|risparmio energ|efficientamento|superbonus|sismabonus|bonus mobili|l\.?\s?296|legge 296|119 d\.?l|art\.?\s?119/;
 function ritenutaDaDescrizione(testo, netto, data) {
   const t = String(testo || "").toLowerCase();
-  if (!(netto > 0) || !(/ritenut/.test(t) || (/bonif|bon\.|bonific/.test(t) && RE_BONIFICO_DETRAZ.test(t)))) return 0;
+  if (!(netto > 0) || !(/ritenut|\brit\.?\s*(11|8)\s*%|al netto (della |delle )?rit/.test(t) || (/bonif|bon\.|bonific/.test(t) && RE_BONIFICO_DETRAZ.test(t)))) return 0;
+  // importo scritto dalla banca: "IMP. AL NETTO RIT 11% L.213/2023 DI EUR 172,96", "RITENUTA EUR 225,41", "DI EUR 233.82"
+  const eur = t.match(/(?:ritenut[ae]?|\brit\b\.?)[^€]{0,60}?(?:eur|euro|€)\s*([0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{2}|[0-9]+[.,][0-9]{2})(?![0-9])/);
+  if (eur) { const x = eur[1], v = Number(/,/.test(x) ? x.replace(/\./g, "").replace(",", ".") : x); if (v > 0 && v < netto * 0.2) return r2(v); }
   const esp = t.match(/ritenut[ae]?[^0-9]{0,40}?(?:eur|euro|€)?\s*([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}|[0-9]+,[0-9]{2}|[0-9]+\.[0-9]{2})(?![0-9%])/);
   if (esp) { const v = Number(esp[1].includes(",") ? esp[1].replace(/\./g, "").replace(",", ".") : esp[1]); if (v > 0 && v < netto * 0.2) return r2(v); }
   const al = String(data || "9999") < "2024-03-01" ? 0.08 : 0.11;
@@ -2210,14 +2213,23 @@ function docCitato(numDoc, testo, rif) {
 }
 /* anagrafica del movimento: indicata dall'agente, poi partita IVA o codice fiscale nella descrizione, poi nome */
 function anagDelMovimento(m, tipo) {
-  const ok = a => a && (!tipo || a.tipo === tipo);
+  // l'azienda stessa non è mai la controparte: le banche riportano la sua partita IVA (es. "PIDES 02969810908") e il suo
+  // nome nella causale ("DA AF TECNOIMPIANTI SRL - STIPENDIO")
+  const az = aziendaCorrente(), pivaAz = soloCifre(az?.piva || ""), cfAz = String(az?.cf || "").toUpperCase();
+  const propria = a => (pivaAz && soloCifre(a.piva || "") === pivaAz) || (cfAz && String(a.cf || "").toUpperCase() === cfAz) || (az?.denominazione && simile(a.denominazione, az.denominazione) >= 0.8 && simile(az.denominazione, a.denominazione) >= 0.8);
+  const ok = a => a && (!tipo || a.tipo === tipo) && !propria(a);
   if (m.anagId) { const a = S.anag.find(a => a.id === m.anagId); if (a) return a; }
   const testo = `${m.nome || ""} ${m.descr || ""}`;
   const piva = soloCifre(m.piva || ""), cfs = (testo.toUpperCase().match(/\b[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]\b/g) || []).concat(m.cf ? [String(m.cf).toUpperCase()] : []);
-  const pive = [...new Set([piva, ...(testo.match(/\b\d{11}\b/g) || [])].filter(Boolean))];
+  const pive = [...new Set([piva, ...(testo.match(/\b\d{11}\b/g) || [])].filter(p => p && p !== pivaAz))];
   const perCod = S.anag.find(a => ok(a) && ((a.piva && pive.includes(soloCifre(a.piva))) || (a.cf && cfs.includes(String(a.cf).toUpperCase()))));
   if (perCod) return perCod;
-  const best = S.anag.filter(ok).map(a => [a, Math.max(simile(a.denominazione, m.nome), m.descr ? simile(a.denominazione, m.descr) * 0.9 : 0)]).filter(x => x[1] >= 0.5).sort((a, b) => b[1] - a[1]);
+  // per nome servono almeno due parole in comune, o l'unica parola significativa del nominativo: "GIUSEPPE SAU" non è
+  // "CONDOMINIO VIA GIUSEPPE UNGARETTI"
+  const parole = x => new Set(String(normNome(x) || "").toLowerCase().split(" ").filter(w => w.length >= 3 && !/^(srl|srls|spa|sas|snc|soc|societa|ditta|via|viale|piazza|del|dei|della|delle|con|per|and)$/.test(w)));
+  const pM = parole(`${m.nome || ""} ${m.descr || ""}`);
+  const forte = a => { const A = parole(a.denominazione); let n = 0; for (const w of A) if (pM.has(w)) n++; return n >= 2 || (A.size === 1 && n === 1); };
+  const best = S.anag.filter(ok).map(a => [a, Math.max(simile(a.denominazione, m.nome), m.descr ? simile(a.denominazione, m.descr) * 0.9 : 0)]).filter(x => x[1] >= 0.5 && forte(x[0])).sort((a, b) => b[1] - a[1]);
   return best[0]?.[0] || null;
 }
 /* combinazione di partite della stessa controparte che dà l'importo (con o senza le ritenute) */
@@ -2569,8 +2581,11 @@ function estrattoDaPdf(pagine) {
     return dU < dE ? -Math.abs(impEc(t.s)) : Math.abs(impEc(t.s));
   };
   const inColonna = t => col && (banda(t, col.out) || banda(t, col.in) || banda(t, col.imp)) && !banda(t, col.saldo);
-  let cur = null;
+  let cur = null, pg = -1;
+  const tab = [];   // righe della tabella dei movimenti, per ricostruire le descrizioni a blocchi
+  const testoTab = r => r.t.filter(t => !(RE_IMP_EC.test(t.s) && inColonna(t)) && !banda(t, col?.saldo)).map(t => t.s).join(" ");
   for (const righe of pagine) {
+    pg++;
     const riporto = cur; if (riporto) riporto.y = undefined; cur = null;   // la descrizione può proseguire dopo l'intestazione della pagina successiva
     for (const r of righe) {
       const s = testo(r), su = s.toUpperCase();
@@ -2603,16 +2618,29 @@ function estrattoDaPdf(pagine) {
       if (!col) continue;
       if (lead.length) {
         const imp = r.t.filter(t => !lead.includes(t) && RE_IMP_EC.test(t.s) && inColonna(t));
-        if (!imp.length) { if (cur && r.t[0].x >= cur.x0 - 6) { cur.descr += " " + s; cur.y = r.y; } else cur = null; continue; }
+        if (!imp.length) { tab.push({ pg, y: r.y, testo: r.t.filter(t => !lead.includes(t)).map(t => t.s).join(" ") }); if (cur && r.t[0].x >= cur.x0 - 6) { cur.descr += " " + s; cur.y = r.y; } else cur = null; continue; }
         const a = imp[0], resto = r.t.filter(t => !lead.includes(t) && !imp.includes(t) && !banda(t, col.saldo));
         const nuovo = { data: isoEc(lead[0].s), importo: segno(a), descr: resto.map(t => t.s).join(" "), x0: resto[0]?.x ?? a.x2 + 4 };
         if (!nuovo.data || !nuovo.importo) { cur = null; continue; }
+        tab.push({ pg, y: r.y, testo: nuovo.descr, mov: nuovo });
         nuovo.y = r.y; movs.push(nuovo); cur = nuovo; continue;
       }
+      tab.push({ pg, y: r.y, testo: testoTab(r) });
       // seguito della descrizione del movimento precedente
       // (le righe più a sinistra, come i piè di pagina, non interrompono la descrizione; un salto ampio sì)
       if (cur && !(cur.y !== undefined && cur.y - r.y > 30) && r.t[0].x >= cur.x0 - 6 && !r.t.some(t => RE_IMP_EC.test(t.s) && inColonna(t))) { cur.descr += " " + s; cur.y = r.y; }
     }
+  }
+  // estratti con la data e l'importo a metà della descrizione (es. UniCredit: righe della descrizione sopra e sotto la riga
+  // della data): ogni movimento è un blocco di righe ravvicinate, separato dal successivo da uno spazio più ampio
+  const salti = []; for (let i = 1; i < tab.length; i++) if (tab[i].pg === tab[i - 1].pg) { const g = tab[i - 1].y - tab[i].y; if (g >= 6) salti.push(g); }
+  if (salti.length > 10) {
+    salti.sort((a, b) => a - b);
+    const L = salti[Math.floor(salti.length / 2)], soglia = L * 1.15, blocchi = [];
+    for (let i = 0; i < tab.length; i++) { if (!i || tab[i].pg !== tab[i - 1].pg || tab[i - 1].y - tab[i].y > soglia) blocchi.push([]); blocchi[blocchi.length - 1].push(tab[i]); }
+    const singoli = blocchi.filter(b => b.filter(x => x.mov).length === 1);
+    const sopra = singoli.filter(b => !b[0].mov).length;
+    if (singoli.length && sopra / singoli.length >= 0.3) for (const b of singoli) b.find(x => x.mov).mov.descr = b.map(x => x.testo).filter(Boolean).join(" ");
   }
   const somma = r2(movs.reduce((t, m) => t + m.importo, 0)), ent = r2(movs.filter(m => m.importo > 0).reduce((t, m) => t + m.importo, 0)), usc = r2(-movs.filter(m => m.importo < 0).reduce((t, m) => t + m.importo, 0));
   const okSaldi = ini !== null && fin !== null && Math.abs(r2(ini + somma) - fin) < 0.01;
