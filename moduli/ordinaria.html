@@ -2311,7 +2311,36 @@ function regDaPartite(reg, sel, m, contoBanca, anagAcconto) {
   if (docs.length > 1) note.push(`Partite chiuse: ${docs.map(d => `${d.numDoc || "s.n."} (${d.anagNome || ""})`).join("; ")}`);
   return { anomalie, note };
 }
+/* commissioni della banca comprese nell'importo del movimento, scritte nella causale ("COMM: 1,00 SPESE: 0,00 COMM SERV: 0,00",
+   UniCredit e altre): il bonifico disposto addebita importo + commissioni, quello ricevuto accredita importo − commissioni */
+function commissioniMov(m) {
+  const t = `${m.nome || ""} ${m.descr || ""}`;
+  if (!/\bCOMM\.?\s*:|\bSPESE\s*:|\bCOMM\.?\s*SERV\.?\s*:/i.test(t)) return 0;
+  const v = re => { const x = t.match(re); return x ? Number(x[1].replace(/\./g, "").replace(",", ".")) || 0 : 0; };
+  return r2(v(/\bCOMM\.?\s*:\s*([\d.]*\d,\d{2})/i) + v(/\bSPESE\s*:\s*([\d.]*\d,\d{2})/i) + v(/\bCOMM\.?\s*SERV\.?\s*:\s*([\d.]*\d,\d{2})/i));
+}
+/* conto delle commissioni bancarie: quello già usato dall'azienda (per esempio riportato da Blustring), altrimenti quello standard */
+function contoCommBanca() {
+  const n = new Map();
+  for (const r of tutteRegs()) for (const x of r.righe || []) if (x.dare && /commission|spese bancarie|oneri bancari|spese e commissioni/i.test(conto(x.conto)?.d || "") && !/interessi|carte|factoring/i.test(conto(x.conto)?.d || "")) n.set(x.conto, (n.get(x.conto) || 0) + 1);
+  const c = [...n].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return c && contoOk(c) ? c : K.commBanca;
+}
 function propostaMovimento(m, contoBanca, fonte, file) {
+  const c = commissioniMov(m), A = Math.abs(m.importo);
+  if (!(c > 0) || c >= A || costoBancario(m.nome) || costoBancario(m.descr)) return propostaMovimento1(m, contoBanca, fonte, file);
+  // si propone la scrittura sull'importo al netto delle commissioni (quello della fattura o della controparte), poi si aggiunge
+  // la riga delle commissioni e si riporta la banca all'importo effettivo del movimento
+  const p = propostaMovimento1({ ...m, importo: r2(m.importo + c) }, contoBanca, fonte, file);
+  const b = p.reg.righe.find(x => x.conto === contoBanca);
+  if (!b) return propostaMovimento1(m, contoBanca, fonte, file);
+  if (m.importo < 0) b.avere = r2(b.avere + c); else b.dare = r2(b.dare - c);
+  p.reg.righe.splice(p.reg.righe.indexOf(b), 0, riga(contoCommBanca(), c, 0));
+  p.reg.mov.importo = m.importo;
+  p.note = [...p.note, `Commissioni bancarie di ${num(c)} € comprese nel ${m.importo < 0 ? "bonifico disposto" : "bonifico ricevuto"}: ${m.importo < 0 ? "addebito" : "accredito"} ${num(A)} € = ${num(r2(A - (m.importo < 0 ? c : -c)))} € alla controparte ${m.importo < 0 ? "+" : "−"} ${num(c)} € di commissioni`];
+  return p;
+}
+function propostaMovimento1(m, contoBanca, fonte, file) {
   const entrata = m.importo > 0, A = Math.abs(m.importo), tipo = entrata ? "C" : "F";
   const testo = [m.nome, m.descr && m.descr !== m.nome ? m.descr : ""].filter(Boolean).join(" · ");
   const reg = { id: uid(), causale: "GEN", dataReg: m.data, dataDoc: m.data, numDoc: "", descr: testo.slice(0, 200), righe: [], iva: [], fonte, file, mov: { conto: contoBanca, data: m.data, importo: m.importo, descr: testo } };
@@ -2331,7 +2360,8 @@ function propostaMovimento(m, contoBanca, fonte, file) {
   const lordo = entrata && m.ritenuta ? r2(A + m.ritenuta) : A;
   if (lordo !== A) note.push(`Accredito al netto della ritenuta d'acconto sul bonifico: lordo ${num(lordo)} €, ritenuta ${num(m.ritenuta)} € (${m.ritDaDescr ? "ricavata dalla descrizione" : "indicata dall'agente"})`);
   const aperteC = partiteAperte("C", null, true), aperteF = partiteAperte("F", null, true), aperte = [...aperteC, ...aperteF];
-  const an = anagDelMovimento(m, null);
+  // con lo stesso nome tra clienti e fornitori si preferisce l'anagrafica del verso del movimento
+  const an = anagDelMovimento(m, tipo) || anagDelMovimento(m, null);
   // 1. scadenze indicate dall'agente
   if ((m.partite || []).length) {
     const sel = m.partite.map(p => { const x = aperte.find(a => a.r.id === p.id); if (!x) return null; const v = Math.abs(Number(p.importo) || 0); return { x, v: r2(Math.sign(x.residuo) * Math.min(Math.abs(x.residuo), v || Math.abs(x.residuo))) }; }).filter(Boolean);
