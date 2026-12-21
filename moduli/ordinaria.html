@@ -2131,9 +2131,35 @@ function regolaTerzi(testo, importo) {
   const i = indiceTerzi(testo);
   return i >= 0 ? esitoTerzi(i, importo) : null;
 }
+/* conto delle ritenute subite: quello già usato dall'azienda (per esempio riportato da Blustring), altrimenti quello standard */
+function contoRitSubite() {
+  const n = new Map();
+  for (const r of tutteRegs()) for (const x of r.righe || []) if (/^35\.05\./.test(x.conto) && /ritenut/i.test(conto(x.conto)?.d || "") && !/interessi|provvig|tfr|separata/i.test(conto(x.conto)?.d || "")) n.set(x.conto, (n.get(x.conto) || 0) + 1);
+  const c = [...n].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return c && contoOk(c) ? c : K.ritSubite;
+}
+/* ritenuta d'acconto sui bonifici per le detrazioni fiscali (art. 25 DL 78/2010): la banca la calcola sull'importo del bonifico
+   al netto dell'IVA al 22% (convenzionale, anche con IVA al 10%) con l'aliquota dell'11% (8% fino al 29/02/2024) */
+const RE_RIT_BONIFICO = /ritenut[ae]?.{0,30}(bonific|d\.?\s?l\.?\s?78|dl78|art\.?\s?25\b|fiscal|detraz)|(bonific|detraz).{0,40}ritenut/;
+function ritenutaBonifico(lordo, data) { return r2(Math.abs(lordo) / 1.22 * (String(data || "9999") < "2024-03-01" ? 0.08 : 0.11)); }
+/* accredito al netto della ritenuta riconoscibile dalla descrizione (bonifico per detrazioni o ritenuta citata): importo della
+   ritenuta scritto nella descrizione oppure ricavato dal netto (netto = lordo − lordo ÷ 1,22 × 11%) */
+const RE_BONIFICO_DETRAZ = /ritenut|detraz|bonifico parlante|art\.?\s?16\s?-?\s?bis|d\.?\s?l\.?\s?78|dl\s?78|d\.?\s?l\.?\s?63|ecobonus|eco bonus|ristruttur|riqualificaz|risparmio energ|efficientamento|superbonus|sismabonus|bonus mobili|l\.?\s?296|legge 296|119 d\.?l|art\.?\s?119/;
+function ritenutaDaDescrizione(testo, netto, data) {
+  const t = String(testo || "").toLowerCase();
+  if (!(netto > 0) || !(/ritenut/.test(t) || (/bonif|bon\.|bonific/.test(t) && RE_BONIFICO_DETRAZ.test(t)))) return 0;
+  const esp = t.match(/ritenut[ae]?[^0-9]{0,40}?(?:eur|euro|€)?\s*([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}|[0-9]+,[0-9]{2}|[0-9]+\.[0-9]{2})(?![0-9%])/);
+  if (esp) { const v = Number(esp[1].includes(",") ? esp[1].replace(/\./g, "").replace(",", ".") : esp[1]); if (v > 0 && v < netto * 0.2) return r2(v); }
+  const al = String(data || "9999") < "2024-03-01" ? 0.08 : 0.11;
+  let rit = r2(netto * al / (1.22 - al));
+  for (const d of [0, 0.01, -0.01, 0.02, -0.02]) if (ritenutaBonifico(netto + rit + d, data) === r2(rit + d)) return r2(rit + d);
+  return rit;
+}
 /* il movimento è esso stesso una commissione, un canone o il bollo, anche se la descrizione richiama il bonifico o il fornitore */
 function costoBancario(testo) {
   const t = String(testo || "").toLowerCase().trim();
+  // addebito a parte della ritenuta trattenuta dalla banca sul bonifico ricevuto: non è un costo, è un credito verso l'Erario
+  if (/^(addebito |add\.? )?ritenut/.test(t) && RE_RIT_BONIFICO.test(t)) return [contoRitSubite(), "Ritenuta d'acconto trattenuta dalla banca sul bonifico ricevuto (art. 25 DL 78/2010): credito verso l'Erario da scomputare"];
   if (/^(imposta di bollo|bollo (e\/c|estratto|conto))/.test(t)) return [K.bolloCosto, "Imposta di bollo sul conto"];
   if (/^(commission|comm\.? ?bon|competenze|spese (di )?tenuta|canone (servizi|annuo|mensile|conto)|spese bancarie|costo bonifico)/.test(t)) return [K.commBanca, "Spese e commissioni bancarie"];
   return null;
@@ -2206,7 +2232,13 @@ function regDaPartite(reg, sel, m, contoBanca, anagAcconto) {
   let rit = 0, diff = r2(effetto() - A);
   if (diff > 0.005) {
     const ritPot = r2(quote.filter(q => Math.abs(q.v - q.x.residuo) < 0.01 && Math.abs(q.x.residuo - q.x.r.partita.totale) < 0.01).reduce((t, q) => t + (q.x.r.partita.ritenuta || 0), 0));
+    const lordoC = r2(quote.filter(q => q.x.r.partita.tipo === "C").reduce((t, q) => t + q.v, 0));
+    const impC = r2(quote.filter(q => q.x.r.partita.tipo === "C").reduce((t, q) => t + ((q.x.r.iva || []).reduce((u, v) => u + (Number(v.imp ?? v.imponibile) || 0), 0)), 0));
+    const ritBon = entrata && lordoC > 0 ? ritenutaBonifico(lordoC, m.data) : 0, ritCond = entrata && impC > 0 ? r2(impC * 0.04) : 0;
     if (ritPot && Math.abs(diff - ritPot) < 0.01) rit = ritPot;
+    else if (entrata && m.ritenuta && Math.abs(diff - m.ritenuta) < 0.02) { rit = diff; if (!m.ritDaDescr) note.push(`Ritenuta d'acconto di ${num(diff)} € trattenuta sul bonifico (indicata dall'agente)`); }
+    else if (ritBon && Math.abs(diff - ritBon) < 0.02) { rit = diff; note.push(`Ritenuta d'acconto ${String(m.data || "") < "2024-03-01" ? "dell'8%" : "dell'11%"} trattenuta dalla banca sul bonifico (art. 25 DL 78/2010): ${num(diff)} €`); }
+    else if (ritCond && Math.abs(diff - ritCond) < 0.02) { rit = diff; note.push(`Ritenuta del 4% trattenuta dal condominio (art. 25-ter DPR 600/73): ${num(diff)} €`); }
     else {
       // pagamento parziale: si riducono le quote a partire dal documento più recente
       for (const q of [...quote].sort((a, b) => String(b.x.r.dataDoc).localeCompare(String(a.x.r.dataDoc)))) {
@@ -2225,7 +2257,7 @@ function regDaPartite(reg, sel, m, contoBanca, anagAcconto) {
   reg.anagId = new Set(docs.map(d => d.anagId)).size === 1 ? docs[0].anagId : (anagAcconto?.id || null);
   reg.anagNome = nomi.length === 1 ? nomi[0] : nomi.join(", ");
   reg.descr = `${entrata ? "Incasso" : "Pagamento"} ${docs.length === 1 ? (docs[0].numDoc ? `fatt. ${docs[0].numDoc} del ${itDate(docs[0].dataDoc)}` : "") : `${docs.length} documenti (${docs.map(d => d.numDoc).filter(Boolean).join(", ")})`} · ${reg.anagNome}`.replace(/\s+·/, " ·");
-  if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); if (rit) reg.righe.push(riga(K.ritSubite, rit, 0)); }
+  if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); if (rit) reg.righe.push(riga(contoRitSubite(), rit, 0)); }
   for (const [k, v] of perAn) {
     const [t, an] = k.split("|"), c = t === "C" ? K.clienti : K.fornitori;
     if (t === "C") reg.righe.push(v >= 0 ? riga(c, 0, v, { anagId: an }) : riga(c, -v, 0, { anagId: an }));
@@ -2240,7 +2272,7 @@ function regDaPartite(reg, sel, m, contoBanca, anagAcconto) {
   }
   if (!entrata) { reg.righe.push(riga(contoBanca, 0, A)); if (rit) reg.righe.push(riga(K.ritAut, 0, rit)); }
   reg.abbinamenti = quote.map(q => ({ regId: q.x.r.id, importo: r2(q.v) }));
-  if (rit) note.push(`Ritenuta d'acconto ${num(rit)} €`);
+  if (rit && !note.some(t => /^Ritenuta/.test(t))) note.push(`Ritenuta d'acconto ${num(rit)} €`);
   if (docs.length > 1) note.push(`Partite chiuse: ${docs.map(d => `${d.numDoc || "s.n."} (${d.anagNome || ""})`).join("; ")}`);
   return { anomalie, note };
 }
@@ -2260,6 +2292,9 @@ function propostaMovimento(m, contoBanca, fonte, file) {
     reg.descr = testo.slice(0, 200);
     return { reg, anomalie, note: [cb[1]], conf: "alta" };
   }
+  if (entrata && !m.ritenuta) { const r = ritenutaDaDescrizione(`${m.nome || ""} ${m.descr || ""}`, A, m.data); if (r) { m.ritenuta = r; m.ritDaDescr = true; } }
+  const lordo = entrata && m.ritenuta ? r2(A + m.ritenuta) : A;
+  if (lordo !== A) note.push(`Accredito al netto della ritenuta d'acconto sul bonifico: lordo ${num(lordo)} €, ritenuta ${num(m.ritenuta)} € (${m.ritDaDescr ? "ricavata dalla descrizione" : "indicata dall'agente"})`);
   const aperteC = partiteAperte("C", null, true), aperteF = partiteAperte("F", null, true), aperte = [...aperteC, ...aperteF];
   const an = anagDelMovimento(m, null);
   // 1. scadenze indicate dall'agente
@@ -2286,7 +2321,8 @@ function propostaMovimento(m, contoBanca, fonte, file) {
   }
   // 3. importo uguale a una partita aperta (con la ritenuta), controllando la controparte
   const cands = proprie.map(x => ({ ...x, sim: an ? (x.r.anagId === an.id ? 1 : 0) : Math.max(simile(x.r.anagNome || "", m.nome), simile(x.r.anagNome || "", testo) * 0.9), netto: r2(x.residuo - (x.r.partita.ritenuta || 0)) }));
-  const perImporto = cands.filter(x => Math.abs(Math.abs(x.residuo) - A) < 0.01 || (x.r.partita.ritenuta && Math.abs(Math.abs(x.netto) - A) < 0.01));
+  const nettoBon = x => tipo === "C" && entrata && x.residuo > 0 ? r2(x.residuo - ritenutaBonifico(x.residuo, m.data)) : null;
+  const perImporto = cands.filter(x => Math.abs(Math.abs(x.residuo) - A) < 0.01 || (lordo !== A && Math.abs(Math.abs(x.residuo) - lordo) < 0.02) || (x.r.partita.ritenuta && Math.abs(Math.abs(x.netto) - A) < 0.01) || (nettoBon(x) != null && Math.abs(nettoBon(x) - A) < 0.02));
   const conNome = perImporto.filter(x => x.sim >= 0.5).sort((a, b) => b.sim - a.sim || String(a.r.dataDoc).localeCompare(String(b.r.dataDoc)));
   const solo = !conNome.length && !an && perImporto.length === 1 && ["30", "10"].includes(String(m.causale)) && !regolaTerzi(testo, m.importo) ? perImporto[0] : null;
   if (conNome[0] || solo) {
@@ -2298,7 +2334,7 @@ function propostaMovimento(m, contoBanca, fonte, file) {
   // 4. più fatture della stessa controparte pagate insieme
   if (an && an.tipo === tipo) {
     const sue = proprie.filter(x => x.r.anagId === an.id);
-    const comb = sue.length > 1 ? combinaPartite(sue, A) : null;
+    const comb = sue.length > 1 ? (combinaPartite(sue, A) || (lordo !== A ? combinaPartite(sue, lordo) : null)) : null;
     if (comb) { const r = regDaPartite(reg, comb.map(x => ({ x, v: x.residuo })), m, contoBanca, an); note.push("Più fatture della stessa controparte pagate con un solo movimento"); return esito(r, "alta"); }
   }
   // 5. conto del terzo indicato dall'agente (enti, amministratori, dipendenti, soci, finanziamenti…) o regole sulla descrizione
@@ -2308,7 +2344,7 @@ function propostaMovimento(m, contoBanca, fonte, file) {
   if (!(an && an.tipo === tipo && ["cliente", "fornitore", ""].includes(m.ruolo || "")) || cAg || terzi) {
     const [c, motivo] = cAg ? [cAg, `Conto indicato ${m.fonteConto || "dall'agente"}: ${conto(cAg)?.d || cAg}`] : m.terzo && m.terzo[0] ? m.terzo : regoleBanca(testo, m.importo);
     if (c || !an) {
-      if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(c, 0, A)); }
+      if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); if (lordo !== A) reg.righe.push(riga(contoRitSubite(), r2(lordo - A), 0)); reg.righe.push(riga(c, 0, lordo)); }
       else { reg.righe.push(riga(c, A, 0)); reg.righe.push(riga(contoBanca, 0, A)); }
       if (/F24/.test(motivo)) reg.causale = "F24";
       if (m.nome && c && !/F24/.test(motivo)) reg.descr = `${entrata ? "Incasso da" : "Pagamento a"} ${m.nome}${motivo && !cAg ? ` · ${motivo}` : ""}`.slice(0, 200);
@@ -2326,12 +2362,13 @@ function propostaMovimento(m, contoBanca, fonte, file) {
     reg.causale = entrata ? "INC" : "PAG"; reg.anagId = an.id; reg.anagNome = an.denominazione;
     reg.descr = `${entrata ? "Incasso da" : "Pagamento a"} ${an.denominazione}`;
     const c = an.tipo === "C" ? K.clienti : K.fornitori;
-    if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(c, 0, A, { anagId: an.id })); }
+    if (entrata) { reg.righe.push(riga(contoBanca, A, 0)); if (lordo !== A) reg.righe.push(riga(contoRitSubite(), r2(lordo - A), 0)); reg.righe.push(riga(c, 0, lordo, { anagId: an.id })); }
     else { reg.righe.push(riga(c, A, 0, { anagId: an.id })); reg.righe.push(riga(contoBanca, 0, A)); }
     const sue = (an.tipo === "C" ? aperteC : aperteF).filter(x => x.r.anagId === an.id);
     anomalie.push(sue.length ? `Nessuna combinazione delle ${sue.length} fatture aperte di ${an.denominazione} dà questo importo: registrato come acconto o pagamento parziale, abbinalo dall'editor` : "Nessuna fattura aperta: registrato come acconto");
     return { reg, anomalie, note, conf: "media" };
   }
+  if (entrata && lordo !== A) { reg.righe.push(riga(contoBanca, A, 0)); reg.righe.push(riga(contoRitSubite(), r2(lordo - A), 0)); reg.righe.push(riga("", 0, lordo)); }
   return { reg, anomalie: [...anomalie, "Contropartita da scegliere"], note, conf: "bassa" };
 }
 /* proposte per tutti i movimenti di un estratto: una partita chiusa da un movimento non si propone di nuovo per i successivi */
@@ -2680,10 +2717,11 @@ Per ogni movimento leggi con attenzione TUTTA la descrizione dell'operazione ban
 1. la controparte, cioè la terza persona, l'impresa o l'ente che paga o riceve il denaro (non la banca, salvo per commissioni, interessi e finanziamenti), e il suo ruolo: cliente, fornitore, amministratore, dipendente, collaboratore, socio, ente previdenziale (INPS, INAIL, Cassa Edile, Enasarco, fondi pensione), erario (F24, Agenzia delle Entrate, Agente della riscossione), banca o finanziaria, altro;
 2. i riferimenti citati: numeri e date di fatture, periodi, rate, mensilità;
 3. le scadenze che il movimento chiude: le partite aperte dell'elenco con la stessa controparte, i numeri di fattura citati o un importo compatibile (anche più partite insieme, o una sola in parte); un cliente può pagare più fatture con un bonifico, e un terzo può pagare per conto del cliente: in tal caso indica la partita del cliente e spiegalo nel "motivo";
-4. se il movimento non chiude partite di clienti o fornitori, il conto di contropartita dall'elenco dei conti: i pagamenti a terzi chiudono il debito verso di loro (per esempio Edilcassa Sardegna o Cassa Edile → debiti verso cassa edile; compenso dell'amministratore → debiti verso amministratori; stipendi → personale c/retribuzioni; addebito della carta di credito → debiti verso emittenti carte di credito; finanziamento dei soci → soci c/finanziamento); tieni conto dei saldi dei conti e delle scelte fatte in passato per movimenti simili.
+4. se il movimento non chiude partite di clienti o fornitori, il conto di contropartita dall'elenco dei conti: i pagamenti a terzi chiudono il debito verso di loro (per esempio Edilcassa Sardegna o Cassa Edile → debiti verso cassa edile; compenso dell'amministratore → debiti verso amministratori; stipendi → personale c/retribuzioni; addebito della carta di credito → debiti verso emittenti carte di credito; finanziamento dei soci → soci c/finanziamento); tieni conto dei saldi dei conti e delle scelte fatte in passato per movimenti simili;
+5. le ritenute sui bonifici dei clienti. I bonifici per lavori con detrazioni fiscali (ristrutturazione edilizia, risparmio energetico ed ecobonus, sismabonus, bonus mobili, superbonus: "bonifico parlante", "art. 16-bis TUIR", "L. 296/2006", "DL 63/2013", "detrazione") subiscono dalla banca la ritenuta d'acconto dell'11% (art. 25 DL 78/2010; 8% fino al 29/02/2024) calcolata sull'importo del bonifico al netto dell'IVA al 22%: ritenuta = importo lordo del bonifico ÷ 1,22 × 11% (esempio: bonifico di 1.210,00 → ritenuta 109,10). Alcune banche accreditano l'importo lordo e addebitano a parte la "ritenuta bonifico" o "ritenuta fiscale": quell'addebito non è un costo né una commissione, va al conto ${contoRitSubite()} delle ritenute subite (credito verso l'Erario), senza partite. Più spesso la banca accredita direttamente il netto e la descrizione dell'accredito lo segnala (ritenuta, bonifico per detrazione, riferimenti normativi sopra): l'importo del movimento resta quello accreditato, ma la ritenuta va indicata nel campo "ritenuta" e la partita del cliente va abbinata per l'importo lordo. Se la descrizione riporta l'importo della ritenuta usa quello; altrimenti ricavalo dal netto: ritenuta = netto × 0,11 ÷ (1,22 − 0,11), lordo = netto + ritenuta (esempio: netto accreditato 1.100,90 → ritenuta 109,10, lordo 1.210,00). Lo stesso vale per i condomini, che pagano le fatture di appalto al netto della ritenuta del 4% sull'imponibile (art. 25-ter DPR 600/73), quando la ritenuta non è già detratta nella partita aperta. Prima di considerare un incasso parziale, verifica sempre se la differenza con la partita è una di queste ritenute.
 Rispondi solo con un array JSON di oggetti:
-{"data":"AAAA-MM-GG","causale":"30","nome":"","descrizione":"","ruolo":"","piva":"","cf":"","riferimenti":[],"anagId":"","partite":[{"id":"","importo":0.00}],"conto":"","motivo":"","importo":0.00}
-Regole: causale 30 per bonifici ricevuti e incassi da clienti, 90 per gli altri accrediti, 10 per bonifici fatti e pagamenti a fornitori, 80 per gli altri addebiti; "nome" è il nome della controparte (non il testo della causale); "descrizione" è il testo completo dell'operazione come scritto nell'estratto, al massimo 200 caratteri; "importo" positivo per gli accrediti, negativo per gli addebiti; "anagId" e gli "id" delle partite solo dagli elenchi sotto; "importo" di ciascuna partita è la quota del movimento attribuita a quella partita, in valore assoluto; "conto" solo un codice dell'elenco dei conti, e vuoto se il movimento chiude partite di clienti o fornitori o se non sei sicuro; "motivo" è una spiegazione in italiano dell'abbinamento in poche parole (massimo 15), vuota se non hai abbinato nulla. Non inventare: lascia vuoti i campi che non ricavi dal documento.
+{"data":"AAAA-MM-GG","causale":"30","nome":"","descrizione":"","ruolo":"","piva":"","cf":"","riferimenti":[],"anagId":"","partite":[{"id":"","importo":0.00}],"ritenuta":0.00,"conto":"","motivo":"","importo":0.00}
+Regole: causale 30 per bonifici ricevuti e incassi da clienti, 90 per gli altri accrediti, 10 per bonifici fatti e pagamenti a fornitori, 80 per gli altri addebiti; "nome" è il nome della controparte (non il testo della causale); "descrizione" è il testo completo dell'operazione come scritto nell'estratto, al massimo 200 caratteri; "importo" positivo per gli accrediti, negativo per gli addebiti; "anagId" e gli "id" delle partite solo dagli elenchi sotto; "importo" di ciascuna partita è la quota della partita chiusa dal movimento, in valore assoluto (con la ritenuta sul bonifico è l'importo lordo, ritenuta compresa); "ritenuta" è la ritenuta trattenuta sull'incasso (0 se non c'è); "conto" solo un codice dell'elenco dei conti, e vuoto se il movimento chiude partite di clienti o fornitori o se non sei sicuro; "motivo" è una spiegazione in italiano dell'abbinamento in poche parole (massimo 15), vuota se non hai abbinato nulla. Non inventare: lascia vuoti i campi che non ricavi dal documento.
 Partite aperte (scadenze di clienti e fornitori):
 ${JSON.stringify(ctx.partite)}
 Anagrafiche di clienti e fornitori:
@@ -2710,7 +2748,7 @@ ${ctx.storia.length ? `Movimenti simili registrati in passato (descrizione → c
     data: ISO(m.data) ? m.data : parseDataIt(m.data), causale: String(m.causale || ""), nome: String(m.nome || "").trim(), descr: String(m.descrizione || "").replace(/\s+/g, " ").trim().slice(0, 300), importo: r2(m.importo),
     ruolo: String(m.ruolo || "").trim().toLowerCase(), piva: soloCifre(m.piva || ""), cf: String(m.cf || "").toUpperCase().trim(), rif: arr(m.riferimenti),
     anagId: S.anag.some(a => a.id === m.anagId) ? String(m.anagId) : "", partite: (Array.isArray(m.partite) ? m.partite : []).filter(p => p && p.id).map(p => ({ id: String(p.id), importo: r2(p.importo) })),
-    conto: String(m.conto || "").trim(), motivo: String(m.motivo || "").trim()
+    ritenuta: Math.abs(r2(m.ritenuta || 0)), conto: String(m.conto || "").trim(), motivo: String(m.motivo || "").trim()
   })).filter(m => m.data && m.importo);
   if (!movs.length) return log(name, "Nessun movimento trovato", "err");
   log(name, `${movs.length} movimenti letti dall'agente`, "ok");
