@@ -2432,12 +2432,13 @@ function contestoBanca(text) {
 /* ---------- coda ---------- */
 let vistaFile = null;   // ultimo PDF o immagine letto: resta visibile nella coda finché la proposta non è registrata
 async function accoda(list) {
-  const memo = {};
+  const memo = {}, visti = new Map();   // movimenti bancari uguali nello stesso file (stessa data, importo e inizio descrizione): sono distinti
   for (const p of list) {
     if (!p) continue;
     if (!p.vista && vistaFile && p.reg.file === vistaFile.nome) p.vista = { blob: vistaFile.blob };
     p.id = p.reg.id; p.anomalie = p.anomalie || []; p.note = [].concat(p.note || []).filter(Boolean);
     p.reg.chiave = chiaveDi(p.reg);
+    if (/^B\|/.test(p.reg.chiave)) { const n = (visti.get(p.reg.chiave) || 0) + 1; visti.set(p.reg.chiave, n); if (n > 1) p.reg.chiave += `|${n}`; }
     if (S.coda.some(q => q.reg.chiave === p.reg.chiave) || await store.esiste(p.reg.chiave, memo)) { log(p.reg.file || "Documento", `${CAUSALI[p.reg.causale]} ${p.reg.numDoc || ""} già presente: ignorato`, "work"); continue; }
     S.coda.push(p);
   }
