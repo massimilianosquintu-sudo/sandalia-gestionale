@@ -1435,7 +1435,12 @@ const store = {
     if (S.db) return S.db.collection(coll).doc(id).delete();
     const d = lsLoad(); d[coll] = d[coll].filter(x => x.id !== id); lsSave(d); localRefresh();
   },
-  async esiste(chiave) {
+  async esiste(chiave, memo) {
+    if (memo) {
+      if (!memo.chiavi) { memo.chiavi = new Set(); for (const r of tutteRegs()) { memo.chiavi.add(r.chiave); for (const i of r.incassi || []) memo.chiavi.add(i.chiave); } }
+      if (memo.chiavi.has(chiave)) return true;
+      if (!S.db) { if (!memo.ls) memo.ls = new Set(lsLoad().registrazioni.filter(r => r.aziendaId === S.aziendaId).map(r => r.chiave)); return memo.ls.has(chiave); }
+    }
     if (tutteRegs().some(r => r.chiave === chiave || (r.incassi || []).some(i => i.chiave === chiave))) return true;
     if (S.db) { try { const q = await S.db.collection("registrazioni").where("aziendaId", "==", S.aziendaId).where("chiave", "==", chiave).limit(1).get(); return !q.empty; } catch { return false; } }
     return lsLoad().registrazioni.some(r => r.aziendaId === S.aziendaId && r.chiave === chiave);
@@ -1504,6 +1509,14 @@ function trovaAnag(tipo, { piva, cf, nome }) {
 }
 
 /* ---------- partite ---------- */
+// importi abbinati a ciascun documento, calcolati in un solo passaggio su tutte le registrazioni: con migliaia di registrazioni
+// il calcolo documento per documento (abbinatoA in un ciclo) diventava quadratico e bloccava la pagina
+function mappaAbbinati(conCoda, escludi) {
+  const m = new Map(), add = (id, v) => m.set(id, (m.get(id) || 0) + (Number(v) || 0));
+  for (const r of tutteRegs()) { if (r.id !== escludi) for (const a of (r.abbinamenti || [])) add(a.regId, a.importo); for (const i of r.incassi || []) add(r.id, i.importo); }
+  if (conCoda) for (const q of S.coda) { if (q.reg.id === escludi) continue; for (const a of (q.reg.abbinamenti || [])) add(a.regId, a.importo); }
+  return id => r2(m.get(id) || 0);
+}
 function abbinatoA(docId, conCoda, escludi) {
   let s = 0;
   for (const r of tutteRegs()) { if (r.id !== escludi) for (const a of (r.abbinamenti || [])) if (a.regId === docId) s += Number(a.importo) || 0; if (r.id === docId) for (const i of r.incassi || []) s += Number(i.importo) || 0; }
@@ -1512,8 +1525,9 @@ function abbinatoA(docId, conCoda, escludi) {
 }
 // escludi: id di una registrazione da ignorare come fonte di abbinamenti (per non contare, nel proprio editor, il proprio abbinamento ancora da confermare)
 function partiteAperte(tipo, anagId, conCoda, escludi) {
+  const ab = mappaAbbinati(conCoda, escludi);
   return tutteRegs().filter(r => r.partita && r.partita.tipo === tipo && (!anagId || r.anagId === anagId) && r.id !== escludi)
-    .map(r => ({ r, residuo: r2(r.partita.totale - abbinatoA(r.id, conCoda, escludi)) })).filter(x => Math.abs(x.residuo) >= 0.01)
+    .map(r => ({ r, residuo: r2(r.partita.totale - ab(r.id)) })).filter(x => Math.abs(x.residuo) >= 0.01)
     .sort((a, b) => String(a.r.dataDoc).localeCompare(String(b.r.dataDoc)));
 }
 
@@ -2369,12 +2383,13 @@ function contestoBanca(text) {
 /* ---------- coda ---------- */
 let vistaFile = null;   // ultimo PDF o immagine letto: resta visibile nella coda finché la proposta non è registrata
 async function accoda(list) {
+  const memo = {};
   for (const p of list) {
     if (!p) continue;
     if (!p.vista && vistaFile && p.reg.file === vistaFile.nome) p.vista = { blob: vistaFile.blob };
     p.id = p.reg.id; p.anomalie = p.anomalie || []; p.note = [].concat(p.note || []).filter(Boolean);
     p.reg.chiave = chiaveDi(p.reg);
-    if (S.coda.some(q => q.reg.chiave === p.reg.chiave) || await store.esiste(p.reg.chiave)) { log(p.reg.file || "Documento", `${CAUSALI[p.reg.causale]} ${p.reg.numDoc || ""} già presente: ignorato`, "work"); continue; }
+    if (S.coda.some(q => q.reg.chiave === p.reg.chiave) || await store.esiste(p.reg.chiave, memo)) { log(p.reg.file || "Documento", `${CAUSALI[p.reg.causale]} ${p.reg.numDoc || ""} già presente: ignorato`, "work"); continue; }
     S.coda.push(p);
   }
   renderCoda();
@@ -3541,9 +3556,10 @@ function parAvviso(t) { const m = $("#par-msg"); m.textContent = t || ""; m.hidd
 const indirizzoAn = a => [a.indirizzo, [a.cap, a.comune].filter(Boolean).join(" ") + (a.prov ? ` (${a.prov})` : ""), a.paese && a.paese !== "IT" ? a.paese : ""].map(x => String(x || "").trim()).filter(Boolean).join(" · ");
 function righeAnag() {
   const tipo = S.parMode, q = $("#par-cerca").value.trim().toLowerCase(), f = $("#par-filtro").value;
-  const docs = tutteRegs().filter(r => r.partita?.tipo === tipo);
+  const docs = tutteRegs().filter(r => r.partita?.tipo === tipo), abb = mappaAbbinati(), perAn = new Map();
+  for (const r of docs) { if (!perAn.has(r.anagId)) perAn.set(r.anagId, []); perAn.get(r.anagId).push(r); }
   let rows = S.anag.filter(a => a.tipo === tipo).map(a => {
-    const d = docs.filter(r => r.anagId === a.id), tot = r2(d.reduce((s, r) => s + r.partita.totale, 0)), ab = r2(d.reduce((s, r) => s + abbinatoA(r.id), 0));
+    const d = perAn.get(a.id) || [], tot = r2(d.reduce((s, r) => s + r.partita.totale, 0)), ab = r2(d.reduce((s, r) => s + abb(r.id), 0));
     return { a, d, tot, ab, res: r2(tot - ab) };
   });
   if (q) rows = rows.filter(x => [x.a.denominazione, x.a.piva, x.a.cf, x.a.conto, descConto(x.a.conto), x.a.comune, x.a.codBlustring].join(" ").toLowerCase().includes(q));
@@ -3556,7 +3572,7 @@ function renderPar() {
   $("#par-titolo").textContent = tipo === "C" ? "Clienti" : "Fornitori";
   $("#btn-nuova-an").textContent = tipo === "C" ? "Nuovo cliente" : "Nuovo fornitore";
   $$(".seg button[data-par]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.par === tipo)));
-  const rows = righeAnag();
+  const rows = righeAnag(), abbPar = mappaAbbinati();
   for (const id of [...S.selAn]) if (!rows.some(x => x.a.id === id)) S.selAn.delete(id);
   $("#bulk-an").hidden = !S.selAn.size; $("#ba-n").textContent = S.selAn.size;
   $("#par-all").checked = rows.length > 0 && rows.every(x => S.selAn.has(x.a.id));
@@ -3571,7 +3587,7 @@ function renderPar() {
       <td><input class="cf mono" data-conto data-f="conto" value="${esc(a.conto || "")}" placeholder="Nessuno" aria-label="Conto abituale" style="width:140px">
         <div class="sub">${esc(descConto(a.conto))}${a.conto ? ` <span class="pill ${a.contoFisso ? "src" : "media"}">${a.contoFisso ? "fisso" : "appreso"}</span>` : ""}</div></td>
       <td class="num">${num(x.tot)}</td><td class="num">${num(x.ab)}</td><td class="num">${Math.abs(x.res) >= 0.01 ? `<strong>${num(x.res)}</strong>` : "–"}</td>
-      <td><details><summary>Partite</summary>${x.d.map(r => { const res = r2(r.partita.totale - abbinatoA(r.id)); return `<div class="sub">${esc(CAUSALI[r.causale])} ${esc(r.numDoc)} del ${itDate(r.dataDoc)}: ${num(r.partita.totale)}${Math.abs(res) >= 0.01 ? ` · residuo <strong>${num(res)}</strong>` : " · chiusa"}${r.partita.scadenza ? ` · scade ${itDate(r.partita.scadenza)}` : ""}</div>`; }).join("") || `<div class="sub">Nessun documento</div>`}</details>
+      <td><details><summary>Partite</summary>${x.d.map(r => { const res = r2(r.partita.totale - abbPar(r.id)); return `<div class="sub">${esc(CAUSALI[r.causale])} ${esc(r.numDoc)} del ${itDate(r.dataDoc)}: ${num(r.partita.totale)}${Math.abs(res) >= 0.01 ? ` · residuo <strong>${num(res)}</strong>` : " · chiusa"}${r.partita.scadenza ? ` · scade ${itDate(r.partita.scadenza)}` : ""}</div>`; }).join("") || `<div class="sub">Nessun documento</div>`}</details>
         <button class="btn small" data-act="partitario" style="margin-top:6px">Partitario</button> <button class="btn small danger" data-act="del-an" style="margin-top:6px">Elimina</button></td></tr>`;
   }).join("");
   const T = rows.reduce((s, x) => s + x.res, 0);
@@ -6581,10 +6597,15 @@ function bluLeggiCespiti(righe) {
 }
 
 /* ---------- ricostruzione delle registrazioni ---------- */
+// limite della ricerca delle combinazioni: se il libro giornale CSV non corrisponde al mastrino (stampe di periodi o momenti
+// diversi) le combinazioni da provare esplodono e la pagina si bloccherebbe; superato il limite si va avanti con gli importi più vicini
+let BLU_SCADENZA = 0, BLU_TEMPO = false;
 function bluSottoinsieme(pool, val, obiettivo, conti, nRichiesti, max) {
-  const n = pool.length; let sol = null;
+  const n = pool.length; let sol = null, passi = 0;
+  if (BLU_SCADENZA && Date.now() > BLU_SCADENZA) { BLU_TEMPO = true; return null; }
   const giro = (i, scelti, somma) => {
     if (sol) return;
+    if (++passi > 150000 || ((passi & 4095) === 0 && BLU_SCADENZA && Date.now() > BLU_SCADENZA)) { BLU_TEMPO = true; passi = Infinity; return; }
     if (scelti.length && Math.abs(somma - obiettivo) < 0.005 && new Set(scelti.map(conti)).size === nRichiesti) { sol = scelti.slice(); return; }
     if (i >= n || scelti.length >= max) return;
     scelti.push(pool[i]); giro(i + 1, scelti, somma + val(pool[i])); scelti.pop();
@@ -6595,6 +6616,10 @@ function bluSottoinsieme(pool, val, obiettivo, conti, nRichiesti, max) {
 }
 function bluRicostruisci() {
   const X = BLU.X; if (!X || !BLU.C) return null;
+  BLU_SCADENZA = Date.now() + 5000; BLU_TEMPO = false;
+  try { return bluRicostruisci1(X); } finally { BLU_SCADENZA = 0; }
+}
+function bluRicostruisci1(X) {
   // mastrino con gli importi in dare: si ricostruisce "allo specchio" (dare e avere scambiati) e alla fine si raddrizza
   const specchio = X.latoNoto === "D", C = specchio ? BLU.C.map(r => ({ ...r, dare: r.avere, avere: r.dare })) : BLU.C;
   const perData = new Map(); C.forEach((r, i) => { if (!perData.has(r.data)) perData.set(r.data, []); perData.get(r.data).push(i); });
@@ -6666,7 +6691,7 @@ function bluRicostruisci() {
   // periodo coperto dal libro giornale CSV: le registrazioni con più conti in dare fuori periodo non si possono ricostruire
   const dateC = C.map(r => r.data).filter(Boolean).sort(), csvDa = dateC[0] || "", csvA = dateC[dateC.length - 1] || "";
   const fuori = X.filter((R, n) => info[n].acc.size > 1 && (R.data < csvDa || R.data > csvA));
-  return { regs, nonRis, vuote, dav, chiusure, ultima, csvDa, csvA, fuori, primaData: X.reduce((m, R) => !m || R.data < m ? R.data : m, "") };
+  return { regs, nonRis, vuote, dav, chiusure, ultima, csvDa, csvA, fuori, tempo: BLU_TEMPO, primaData: X.reduce((m, R) => !m || R.data < m ? R.data : m, "") };
 }
 /* tipo di cliente o fornitore dal CSV (tipo riga) e dai partitari */
 function bluCliTipo() {
@@ -6901,6 +6926,8 @@ async function bluCarica(files) {
       else letti.push(`${f.name}: file non riconosciuto`);
     } catch (e) { letti.push(`${f.name}: ${e.message || "file non leggibile"}`); }
   }
+  bluMsg("Analisi delle registrazioni in corso…", "work");
+  await new Promise(r => setTimeout(r, 30));
   bluCalcola(); renderBlu();
   bluMsg(letti.join(" · "), letti.some(x => /non |leggibile/.test(x)) ? "work" : "ok");
 }
@@ -6947,6 +6974,7 @@ function renderBlu() {
   const elenco = l => l.slice(0, 12).map(x => `${itDate(x.data)} n. ${esc(x.n)} ${esc(x.desc)} (${num(x.tot)})`).join(" · ") + (l.length > 12 ? ` · e altre ${l.length - 12}` : "");
   if (R?.chiusure?.length) righe.push(`<div><span>${R.chiusure.map(x => `${itDate(x.data)} n. ${x.n} ${esc(x.desc)} (${num(x.tot)})`).join(" · ")}: è la rilevazione del risultato d'esercizio, non si importa (la chiusura dell'esercizio la fa la contabilità)</span><span></span></div>`);
   if (R?.dav?.length && !R.fuori?.length) righe.push(`<div><span><span class="pill media">da verificare</span> ${R.dav.length} ${R.dav.length === 1 ? "registrazione ha" : "registrazioni hanno"} più conti in ${BLU.X?.latoNoto === "D" ? "avere" : "dare"} e nel libro giornale CSV non c'è una combinazione esatta degli importi: si importano con gli importi più vicini, da controllare in prima nota (cerca «da verificare»): ${elenco(R.dav)}</span><span></span></div>`);
+  if (R?.tempo) righe.push(`<div><span><span class="pill media">da verificare</span> Molte registrazioni con più conti non trovano gli importi corrispondenti nel libro giornale CSV: probabilmente il CSV e il mastrino giornale sono stampe di periodi o momenti diversi. Riesporta da Blustring mastrino giornale e libro giornale con le stesse date e nello stesso momento.</span><span></span></div>`);
   if (R?.nonRis?.length) righe.push(`<div><span><span class="pill bassa">non importate</span> ${R.nonRis.length} ${R.nonRis.length === 1 ? "registrazione non quadra" : "registrazioni non quadrano"} nemmeno con il libro giornale CSV e ${R.nonRis.length === 1 ? "va registrata" : "vanno registrate"} a mano dopo l'importazione: ${elenco(R.nonRis)}</span><span></span></div>`);
   if (R && (nCli.size || nFor.size)) righe.push(`<div><span>Clienti e fornitori movimentati</span><span class="mono">${nCli.size} clienti · ${nFor.size} fornitori</span></div>`);
   if (ce) righe.push(`<div><span>Controllo del conto economico con il bilancio di Blustring (${ce.n} conti)</span><span class="mono">${ce.diff.length ? `<span class="err">${ce.diff.length} differenze</span>` : `<span class="ok">identico</span>`} · risultato ${eur(ce.utile)}</span></div>`);
@@ -8044,7 +8072,8 @@ async function prfImporta() {
     /* 3. abbinamenti di incassi e pagamenti */
     const perAn = new Map(); for (const d of docs) { const k = d.an.id; if (!perAn.has(k)) perAn.set(k, []); perAn.get(k).push(d); }
     // anche i documenti già in contabilità (per esempio fatture importate dagli XML)
-    for (const r of S.regs) if (r.partita && r.anagId) { const res = r2(r.partita.totale - abbinatoA(r.id)); if (Math.abs(res) >= 0.01) { if (!perAn.has(r.anagId)) perAn.set(r.anagId, []); perAn.get(r.anagId).push({ reg: r, an: S.anag.find(a => a.id === r.anagId), ref: "", residuo: res }); } }
+    const abbR = mappaAbbinati();
+    for (const r of S.regs) if (r.partita && r.anagId) { const res = r2(r.partita.totale - abbR(r.id)); if (Math.abs(res) >= 0.01) { if (!perAn.has(r.anagId)) perAn.set(r.anagId, []); perAn.get(r.anagId).push({ reg: r, an: S.anag.find(a => a.id === r.anagId), ref: "", residuo: res }); } }
     const liberi = { C: 0, F: 0 }, modificati = new Set(); let nAbb = 0, perImporto = 0;
     for (let i = 0; i < regs.length; i++) {
       const reg = regs[i], R = reg._R; if (reg.partita || !R) continue;
