@@ -338,6 +338,16 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
       </div>
     </div>
 
+    <details class="card" id="istr-card">
+      <summary><h2 style="display:inline">Istruzioni per l'agente</h2> <span class="hint" id="istr-stato"></span></summary>
+      <p class="note">Indicazioni che l'agente AI segue ogni volta che legge fatture o estratti conto e quando propone i conti. Scrivile come le daresti a un collaboratore: una per riga, con i nomi dei clienti, dei fornitori e i conti da usare. Prevalgono sulle regole generali.</p>
+      <div class="formgrid">
+        <label class="fld wide" for="istr-az"><span>Per questa azienda <span class="hint" id="istr-az-nome"></span></span><textarea id="istr-az" rows="6" placeholder="Esempi:&#10;- I clienti privati e i condomini pagano con bonifico per detrazioni al netto della ritenuta dell'11%: registra la ritenuta a 35.05.51.&#10;- I bonifici a ANTONIO FADDA sono il compenso dell'amministratore: conto Compensi amministratori.&#10;- Gli addebiti KUWAIT PETROLEUM sono carburante dei mezzi aziendali."></textarea></label>
+        <label class="fld wide" for="istr-studio"><span>Per tutte le aziende dello Studio <span class="hint">(salvate in questo browser)</span></span><textarea id="istr-studio" rows="4" placeholder="Esempio:&#10;- Le commissioni sui bonifici vanno a 75.01.07 anche quando sono nella stessa riga del bonifico."></textarea></label>
+      </div>
+      <div class="row"><span class="spacer"></span><button class="btn small pri" id="btn-istr-salva" type="button">Salva le istruzioni</button></div>
+    </details>
+
     <div class="card">
       <div class="row"><h2>Da confermare</h2><span class="spacer"></span>
         <button class="btn small" id="btn-agente-conti">Proponi i conti con l'agente</button>
@@ -2701,8 +2711,33 @@ function erroreAgente(e) {
   if (e && ["not_granted", "sampling_disabled", "not_declared", "capability_disabled", "capability_removed"].includes(e.code)) { S.sample = null; renderStato(); }
   return m[e && e.code] || `Servizio temporaneamente non disponibile${e && e.code ? ` (codice ${e.code})` : e && e.message ? ` (${String(e.message).slice(0, 120)})` : ""}: riprova`;
 }
+/* istruzioni scritte dall'utente per l'agente: per l'azienda (nella sua scheda, quindi anche nel cloud e nei backup) e per tutto
+   lo Studio (in questo browser, comuni a ordinaria e semplificata) */
+const ISTR_STUDIO_KEY = "sandalia-istruzioni-agente-studio";
+function istruzioniStudio() { try { return localStorage.getItem(ISTR_STUDIO_KEY) || ""; } catch { return ""; } }
+function istruzioniAgente() {
+  const az = aziendaCorrente(), st = istruzioniStudio().trim(), a = String(az?.istruzioniAgente || "").trim();
+  if (!st && !a) return "";
+  return `\n\nISTRUZIONI DELLO STUDIO: seguile sempre; se sono in contrasto con le regole generali qui sopra prevalgono queste, ma la risposta resta nel formato richiesto.` +
+    (st ? `\nPer tutte le aziende:\n${st}` : "") + (a ? `\nPer ${az.denominazione || "questa azienda"}:\n${a}` : "");
+}
+function conIstruzioni(prompt) {
+  const add = istruzioniAgente(); if (!add) return prompt;
+  if (typeof prompt === "string") return prompt + add;
+  if (Array.isArray(prompt) && prompt.length) { const p = prompt.slice(), u = p[p.length - 1]; p[p.length - 1] = { ...u, content: String(u.content) + add }; return p; }
+  return prompt;
+}
+function renderIstruzioni() {
+  const az = aziendaCorrente(), ta = $("#istr-az"), ts = $("#istr-studio"); if (!ta) return;
+  if (document.activeElement !== ta) ta.value = az?.istruzioniAgente || "";
+  if (document.activeElement !== ts) ts.value = istruzioniStudio();
+  ta.disabled = !az; $("#istr-az-nome").textContent = az ? `(${az.denominazione || ""})` : "";
+  const n = (az?.istruzioniAgente || "").trim() ? 1 : 0, m = istruzioniStudio().trim() ? 1 : 0;
+  $("#istr-stato").textContent = n || m ? `· attive${n ? " per l'azienda" : ""}${n && m ? " e" : ""}${m ? " per lo Studio" : ""}` : "· nessuna";
+}
 async function chiediJson(etichetta, prompt, images, maxTokens) {
   if (!S.sample) { log(etichetta, "Agente AI non disponibile in questa vista", "err"); return null; }
+  prompt = conIstruzioni(prompt);
   const id = log(etichetta, "In lettura dall'agente…", "work");
   S.busy++; renderStato();
   try { const out = await S.sample.json(prompt, { ...(images ? { images } : {}), ...(maxTokens ? { maxTokens } : {}) }); aggiornaLog(id, "Lettura completata", "ok"); return out; }
@@ -2899,6 +2934,7 @@ function renderTab() {
   else if (S.tab === "bil") renderBil(); else if (S.tab === "pdc") renderPdc(); else if (S.tab === "rip") { renderRip(); renderBlu(); } else if (S.tab === "dic") renderDic(); else if (S.tab === "sca") renderSca(); else if (S.tab === "ban") renderBan(); else if (S.tab === "pag") renderPaghe(); else if (S.tab === "f24") renderF24(); else if (S.tab === "cas") renderCassa(); else if (S.tab === "ces") renderCespiti(); else if (S.tab === "chi") renderChiusura();
 }
 function renderAcqKpi() {
+  renderIstruzioni();
   const el = $("#acq-kpi"), az = aziendaCorrente();
   if (!az) { el.innerHTML = ""; return; }
   const apertiC = partiteAperte("C").reduce((s, x) => s + x.residuo, 0), apertiF = partiteAperte("F").reduce((s, x) => s + x.residuo, 0);
@@ -9032,6 +9068,11 @@ $("#coda-body").addEventListener("click", async e => {
 });
 $("#btn-conferma-tutte").addEventListener("click", async () => { $("#btn-conferma-tutte").disabled = true; await registraLista(S.coda.filter(p => !p.nonRilevante && !erroriReg(p.reg).length)); });
 $("#btn-scarta-tutte").addEventListener("click", () => { S.coda = []; S.selCoda.clear(); renderCoda(); });
+$("#btn-istr-salva").addEventListener("click", async () => {
+  try { localStorage.setItem(ISTR_STUDIO_KEY, $("#istr-studio").value.trim()); } catch {}
+  if (aziendaCorrente()) await salvaAzienda({ istruzioniAgente: $("#istr-az").value.trim() });
+  renderIstruzioni(); $("#istr-stato").textContent += " · salvate"; log("Istruzioni per l'agente", "Salvate: valgono dalla prossima lettura", "ok");
+});
 $("#btn-agente-conti").addEventListener("click", agenteConti);
 $("#bq-conto").setAttribute("data-conto", "");
 $("#bq-applica").addEventListener("click", () => {
