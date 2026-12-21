@@ -194,6 +194,19 @@ fieldset .cand .row{border-bottom:1px solid var(--line);padding:7px 0}
 .sr .imp{font-family:var(--f-mono);font-variant-numeric:tabular-nums;color:var(--ink)}
 .col-scr{min-width:320px}
 .acts{display:grid;gap:6px;justify-items:stretch}
+.seg{display:inline-flex;gap:0;margin-left:12px}.seg .btn{border-radius:0}.seg .btn:first-child{border-radius:var(--r-sm) 0 0 var(--r-sm)}.seg .btn:last-child{border-radius:0 var(--r-sm) var(--r-sm) 0;margin-left:-1px}
+.seg .btn[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+tr.coda-scheda>td{padding:0;border-bottom:none}
+.csk{display:flex;gap:16px;align-items:flex-start;border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin:0 0 10px;background:var(--surface)}
+tr.coda-scheda.sel .csk{background:var(--accent-soft);border-color:var(--accent)}
+.csk-main{flex:1;min-width:0;display:grid;gap:6px}
+.csk-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.csk-cp{font-weight:600;flex:1;min-width:180px}
+.csk-tot{font-weight:700;font-size:15px;white-space:nowrap}
+.csk-descr{font-size:12.5px;color:var(--muted);line-height:1.45;white-space:normal;overflow-wrap:anywhere;background:var(--surface-2);border-radius:var(--r-sm);padding:6px 8px}
+.csk-righe{width:100%;border-collapse:collapse;font-size:12.5px}.csk-righe td{padding:3px 6px;border-bottom:1px solid var(--line)}.csk-righe td:first-child{width:52px;color:var(--muted)}.csk-righe td:nth-child(2){width:96px}.csk-righe td.num{width:110px;text-align:right}
+.csk-acts{flex:0 0 118px;position:sticky;top:8px}
+@media (max-width:760px){.csk{flex-direction:column}.csk-acts{flex:none;width:100%;grid-template-columns:repeat(3,1fr)}}
 .acts .btn{justify-content:center}
 .col-cp{min-width:170px}
 details summary{cursor:pointer;color:var(--accent);font-size:13px}
@@ -349,7 +362,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
     </details>
 
     <div class="card">
-      <div class="row"><h2>Da confermare</h2><span class="spacer"></span>
+      <div class="row"><h2>Da confermare</h2><span class="seg" role="group" aria-label="Vista"><button type="button" class="btn small" id="coda-vista-schede" aria-pressed="true">Schede</button><button type="button" class="btn small" id="coda-vista-tab" aria-pressed="false">Tabella</button></span><label class="hint" id="coda-all-s-l" style="margin-left:12px;display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="coda-all-s"> Seleziona tutte</label><span class="spacer"></span>
         <button class="btn small" id="btn-agente-conti">Proponi i conti con l'agente</button>
         <button class="btn small" id="btn-scarta-tutte">Scarta tutte</button>
         <button class="btn small pri" id="btn-conferma-tutte">Registra tutte quelle in quadratura</button>
@@ -369,7 +382,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
         </div>
       </div>
       <div class="tbl-wrap"><table>
-        <thead><tr><th><input type="checkbox" id="coda-all" aria-label="Seleziona tutte"></th><th>Causale</th><th>Data</th><th>Documento</th><th>Controparte</th><th class="num">Totale</th><th>Scrittura</th><th>Stato</th><th></th></tr></thead>
+        <thead id="coda-thead"><tr><th><input type="checkbox" id="coda-all" aria-label="Seleziona tutte"></th><th>Causale</th><th>Data</th><th>Documento</th><th>Controparte</th><th class="num">Totale</th><th>Scrittura</th><th>Stato</th><th></th></tr></thead>
         <tbody id="coda-body"></tbody>
       </table></div>
     </div>
@@ -2300,7 +2313,7 @@ function regDaPartite(reg, sel, m, contoBanca, anagAcconto) {
   }
   if (!entrata) { reg.righe.push(riga(contoBanca, 0, A)); if (rit) reg.righe.push(riga(K.ritAut, 0, rit)); }
   reg.abbinamenti = quote.map(q => ({ regId: q.x.r.id, importo: r2(q.v) }));
-  if (rit && !note.some(t => /^Ritenuta/.test(t))) note.push(`Ritenuta d'acconto ${num(rit)} €`);
+  if (rit && !note.some(t => /ritenut/i.test(t))) note.push(`Ritenuta d'acconto ${num(rit)} €`);
   if (docs.length > 1) note.push(`Partite chiuse: ${docs.map(d => `${d.numDoc || "s.n."} (${d.anagNome || ""})`).join("; ")}`);
   return { anomalie, note };
 }
@@ -3152,6 +3165,11 @@ function collegaEditor(box, reg, onChange) {
 function sintesiRighe(reg) {
   return reg.righe.slice(0, 5).map(x => `<div class="sr"><span class="mono">${x.dare ? "D" : "A"} ${esc(x.conto || "—")}</span><span>${esc((descConto(x.conto) || "da scegliere").slice(0, 38))}</span><span class="imp">${num(x.dare || x.avere)}</span></div>`).join("") + (reg.righe.length > 5 ? `<div class="sub">+ altre ${reg.righe.length - 5} righe</div>` : "");
 }
+/* vista della coda: a schede (riga intera e comandi sempre visibili) oppure a tabella */
+function righeScheda(reg) {
+  return reg.righe.map(x => `<tr><td class="mono">${x.dare ? "Dare" : "Avere"}</td><td class="mono">${esc(x.conto || "—")}</td><td>${esc(descConto(x.conto) || "da scegliere")}${x.anagNome ? ` <span class="sub">· ${esc(x.anagNome)}</span>` : ""}</td><td class="num">${num(x.dare || x.avere)}</td></tr>`).join("");
+}
+function vistaCoda() { try { return localStorage.getItem("sandalia-coda-vista") || "schede"; } catch { return "schede"; } }
 function renderCoda() {
   const n = S.coda.length;
   renderAcqKpi();
@@ -3160,11 +3178,28 @@ function renderCoda() {
   for (const id of [...S.selCoda]) if (!S.coda.some(p => p.id === id)) S.selCoda.delete(id);
   $("#bulk-coda").hidden = !S.selCoda.size; $("#bq-n").textContent = S.selCoda.size;
   $("#coda-all").checked = n > 0 && S.coda.every(p => S.selCoda.has(p.id));
-  const tb = $("#coda-body");
+  const tb = $("#coda-body"), schede = vistaCoda() === "schede";
+  $("#coda-thead").hidden = schede; $("#coda-all-s-l").hidden = !schede || !n; $("#coda-all-s").checked = n > 0 && S.coda.every(p => S.selCoda.has(p.id)); $("#coda-vista-schede").setAttribute("aria-pressed", schede); $("#coda-vista-tab").setAttribute("aria-pressed", !schede);
   if (!n) { tb.innerHTML = `<tr><td colspan="9" class="empty">Nessun documento da confermare. Carica fatture, corrispettivi o movimenti bancari.</td></tr>`; return; }
   tb.innerHTML = S.coda.map(p => {
     const reg = p.reg, err = p.nonRilevante ? [] : erroriReg(reg), sel = S.selCoda.has(p.id);
     const stato = p.nonRilevante ? `<span class="pill nr">da non registrare</span>` : err.length ? `<span class="pill bassa">da completare</span>` : `<span class="pill ${p.conf}">${p.conf === "certa" ? "pronta" : p.conf}</span>`;
+    const azioni = `${p.vista ? `<button class="btn small" data-act="vedi" aria-label="Vedi il documento ${esc(reg.numDoc || "")}">Vedi</button>` : ""}${afRegTd(reg) ? `<button class="btn small" data-act="af" title="File XML dell'integrazione da inviare allo SdI">XML ${afRegTd(reg)}</button>` : ""}<button class="btn small pri" data-act="reg"${p.nonRilevante || err.length ? " disabled" : ""}>Registra</button><button class="btn small" data-act="mod">${p.open ? "Chiudi" : "Modifica"}</button><button class="btn small" data-act="scarta">Scarta</button>`;
+    const edRow = p.open ? `<tr class="ed-row" data-ed="${esc(p.id)}"><td colspan="9"><div class="ed-box" data-nuovo="${esc(p.nuovaAnag && !reg.anagId ? p.nuovaAnag.denominazione : "")}"></div></td></tr>` : "";
+    if (schede) {
+      const cp = reg.anagNome || reg.descr || "", descrBanca = reg.mov?.descr && reg.mov.descr !== cp && !cp.startsWith(reg.mov.descr) ? reg.mov.descr : "";
+      const righe = righeScheda(reg);
+      return `<tr data-id="${esc(p.id)}" class="coda-scheda${sel ? " sel" : ""}"><td colspan="9"><div class="csk">
+        <div class="csk-main">
+          <div class="csk-top"><input type="checkbox" data-sel aria-label="Seleziona"${sel ? " checked" : ""}><span class="pill src">${esc(CAUSALI[reg.causale] || reg.causale)}</span><strong>${itDate(reg.dataReg)}</strong>${reg.numDoc ? `<span class="mono">${esc(reg.numDoc)}</span>` : ""}<span class="csk-cp">${esc(reg.anagNome || reg.descr || "")}${p.nuovaAnag && !reg.anagId ? ` <span class="sub">nuova anagrafica</span>` : ""}</span><span class="csk-tot num">${num(reg.partita ? Math.abs(reg.partita.totale) : totali(reg).d)} €</span><span class="csk-stato">${stato}</span></div>
+          ${descrBanca ? `<div class="csk-descr">${esc(descrBanca)}</div>` : reg.descr && reg.descr !== cp ? `<div class="csk-descr">${esc(reg.descr)}</div>` : ""}
+          <table class="csk-righe"><tbody>${righe}</tbody></table>
+          ${[...err, ...p.anomalie].map(a => `<div class="anom">${esc(a)}</div>`).join("")}${p.note.map(a => `<div class="sub">${esc(a)}</div>`).join("")}
+          ${reg.file ? `<div class="sub">${esc(reg.file)}${reg.mov?.data && reg.mov.data !== reg.dataReg ? ` · movimento del ${itDate(reg.mov.data)}` : ""}</div>` : ""}
+        </div>
+        <div class="acts csk-acts">${azioni}</div>
+      </div></td></tr>${edRow}`;
+    }
     return `<tr data-id="${esc(p.id)}"${sel ? ' class="sel"' : ""}>
       <td><input type="checkbox" data-sel aria-label="Seleziona"${sel ? " checked" : ""}></td>
       <td><span class="pill src">${esc(CAUSALI[reg.causale] || reg.causale)}</span><div class="sub">${esc(FONTI[reg.fonte] || reg.fonte || "")}</div></td>
@@ -3174,8 +3209,8 @@ function renderCoda() {
       <td class="num">${num(reg.partita ? Math.abs(reg.partita.totale) : totali(reg).d)}</td>
       <td class="col-scr">${sintesiRighe(reg)}</td>
       <td>${stato}${[...err, ...p.anomalie].map(a => `<div class="anom">${esc(a)}</div>`).join("")}${p.note.map(a => `<div class="sub">${esc(a)}</div>`).join("")}</td>
-      <td><div class="acts">${p.vista ? `<button class="btn small" data-act="vedi" aria-label="Vedi il documento ${esc(reg.numDoc || "")}">Vedi</button>` : ""}${afRegTd(reg) ? `<button class="btn small" data-act="af" title="File XML dell'integrazione da inviare allo SdI">XML ${afRegTd(reg)}</button>` : ""}<button class="btn small pri" data-act="reg"${p.nonRilevante || err.length ? " disabled" : ""}>Registra</button><button class="btn small" data-act="mod">${p.open ? "Chiudi" : "Modifica"}</button><button class="btn small" data-act="scarta">Scarta</button></div></td></tr>
-      ${p.open ? `<tr class="ed-row" data-ed="${esc(p.id)}"><td colspan="9"><div class="ed-box" data-nuovo="${esc(p.nuovaAnag && !reg.anagId ? p.nuovaAnag.denominazione : "")}"></div></td></tr>` : ""}`;
+      <td><div class="acts">${azioni}</div></td></tr>
+      ${edRow}`;
   }).join("");
   for (const p of S.coda.filter(p => p.open)) {
     const box = $(`tr[data-ed="${CSS.escape(p.id)}"] .ed-box`);
@@ -3185,6 +3220,13 @@ function renderCoda() {
 function aggiornaRigaCoda(p) {
   const tr = $(`#coda-body tr[data-id="${CSS.escape(p.id)}"]`); if (!tr) return;
   const err = erroriReg(p.reg);
+  if (tr.classList.contains("coda-scheda")) {
+    tr.querySelector(".csk-righe tbody").innerHTML = righeScheda(p.reg);
+    tr.querySelector(".csk-tot").textContent = `${num(p.reg.partita ? Math.abs(p.reg.partita.totale) : totali(p.reg).d)} €`;
+    tr.querySelector(".csk-stato").innerHTML = err.length ? `<span class="pill bassa">da completare</span>` : `<span class="pill alta">pronta</span>`;
+    tr.querySelector('button[data-act="reg"]').disabled = !!err.length;
+    return;
+  }
   tr.children[6].innerHTML = sintesiRighe(p.reg);
   tr.children[5].textContent = num(p.reg.partita ? Math.abs(p.reg.partita.totale) : totali(p.reg).d);
   tr.children[7].innerHTML = (err.length ? `<span class="pill bassa">da completare</span>` : `<span class="pill alta">pronta</span>`) + err.map(a => `<div class="anom">${esc(a)}</div>`).join("");
@@ -9055,6 +9097,8 @@ $("#coda-body").addEventListener("change", e => {
   if (e.target.checked) S.selCoda.add(id); else S.selCoda.delete(id);
   renderCoda();
 });
+for (const [id, v] of [["#coda-vista-schede", "schede"], ["#coda-vista-tab", "tabella"]]) $(id).addEventListener("click", () => { try { localStorage.setItem("sandalia-coda-vista", v); } catch {} renderCoda(); });
+$("#coda-all-s").addEventListener("change", e => { S.selCoda = e.target.checked ? new Set(S.coda.map(p => p.id)) : new Set(); renderCoda(); });
 $("#coda-all").addEventListener("change", e => { S.selCoda = e.target.checked ? new Set(S.coda.map(p => p.id)) : new Set(); renderCoda(); });
 $("#coda-body").addEventListener("click", async e => {
   const b = e.target.closest("button[data-act]"); if (!b) return;
