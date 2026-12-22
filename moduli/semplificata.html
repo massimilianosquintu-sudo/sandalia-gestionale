@@ -7097,7 +7097,8 @@ async function bluCarica(files) {
       }
       else if (/^part/.test(t)) {
         const tipo = t === "partF" ? "F" : "C", p = bluLeggiPartite(righe, tipo);
-        BLU.part = BLU.part.filter(x => x.tipo !== tipo).concat(p); BLU.file["part" + tipo] = { nome: f.name, n: p.length };
+        const kP = d => `${d.cod}|${d.numero}|${d.data}`.toUpperCase(), nuovi = new Set(p.map(kP)), prec = BLU.part.filter(x => x.tipo === tipo && !nuovi.has(kP(x)));
+        BLU.part = BLU.part.filter(x => x.tipo !== tipo).concat(prec, p); BLU.file["part" + tipo] = { nome: f.name + (prec.length ? " + anni già caricati" : ""), n: prec.length + p.length };   // partitari di più anni: si sommano
         letti.push(`${f.name}: partitario ${tipo === "C" ? "clienti" : "fornitori"}, ${p.length} documenti`);
       }
       else if (t === "anag") {
@@ -7173,8 +7174,8 @@ function renderBlu() {
   if (BLU.part.length || nScad || BLU.C) {
     const y = `${S.anno}-01-01`, nPart = BLU.part.filter(d => d.data && d.data < y).length, nSc = (BLU.scad || []).filter(d => d.data && d.data < y).length;
     if (nPart || nSc) righe.push(`<div><span>Fatture di anni precedenti ancora aperte</span><span class="mono">${nSc} nello scadenzario · ${nPart} nei partitari</span></div>`);
-    else if (BLU.part.length || nScad) righe.push(`<div><span><span class="pill media">da verificare</span> I partitari contengono solo documenti del ${S.anno}. Per riprendere le fatture degli anni precedenti ancora aperte carica anche lo scadenzario (CSV) di Blustring, fornitori e clienti; altrimenti restano in un'unica partita «Clienti diversi» o «Fornitori diversi»</span><span></span></div>`);
-    if (gen) righe.push(`<div><span>La contabilità è già importata: puoi dividere la partita unica al 1° gennaio nelle singole fatture degli anni precedenti, senza ripetere l'importazione. Le registrazioni già fatte restano. Carica insieme lo scadenzario (CSV) e il libro giornale (CSV).</span><span><button class="btn small pri" type="button" id="blu-dettaglia"${bluInCorso || !BLU.C ? " disabled" : ""}>Dettaglia le partite degli anni precedenti</button></span></div>`);
+    else if (BLU.part.length || nScad) righe.push(`<div><span><span class="pill media">da verificare</span> I partitari contengono solo documenti del ${S.anno}. Per riprendere le fatture degli anni precedenti ancora aperte carica anche i partitari di quegli anni, oppure lo scadenzario (CSV) di Blustring, fornitori e clienti; altrimenti restano in un'unica partita «Clienti diversi» o «Fornitori diversi»</span><span></span></div>`);
+    if (gen) righe.push(`<div><span>La contabilità è già importata: puoi dividere la partita unica al 1° gennaio nelle singole fatture degli anni precedenti, senza ripetere l'importazione. Le registrazioni già fatte restano. Carica insieme il libro giornale (CSV) dell'anno e i partitari degli anni precedenti (o lo scadenzario CSV).</span><span><button class="btn small pri" type="button" id="blu-dettaglia"${bluInCorso || !BLU.C ? " disabled" : ""}>Dettaglia le partite degli anni precedenti</button></span></div>`);
   }
   if (BLU.ces) righe.push(`<div><span>Cespiti da riportare nel registro</span><span class="mono">${BLU.ces.length}</span></div>`);
   if (BLU.anag.C || BLU.anag.F) {
@@ -7299,19 +7300,33 @@ function dettagliaPartite(regs, fonti, trova) {
       if (gx?.reg) { const p = regs.find(r => r.dataReg === c.data && !giaUsati.has(`${r.id}|${gx.reg.id}`) && (r.abbinamenti || []).some(b => b.regId === gx.reg.id && Math.abs(b.importo - imp0) < 0.01)); if (p) { giaUsati.add(`${p.id}|${gx.reg.id}`); continue; } }
       const k = `${an.id}|${c.data}`; if (!cita.has(k)) cita.set(k, []); cita.get(k).push({ ...c, an, imp: r2(t === "C" ? c.avere - c.dare : c.dare - c.avere) });
     }
+    const voci = [];
     for (const r of regs) {
       const suGen = (r.abbinamenti || []).filter(a => a.regId === gen.id); if (r.id === gen.id || !suGen.length) continue;
-      let resta = r2(suGen.reduce((a, x) => a + x.importo, 0)); const ids = [...new Set((r.righe || []).map(x => x.anagId).filter(Boolean))], usa = [];
-      const lista = ids.flatMap(id => cita.get(`${id}|${r.dataReg}`) || []).filter(c => !c.usata), es = lista.find(c => Math.abs(c.imp - resta) < 0.01);
-      if (es) usa.push(es); else { let q = resta; for (const c of lista) if (c.imp * resta > 0 && Math.abs(c.imp) <= Math.abs(q) + 0.005) { usa.push(c); q = r2(q - c.imp); } }
-      const m = !usa.length && r.anagId ? String(r.descr || "").match(RE_CITA_DOC) : null;
-      if (m && prima(bluSerial(m[2]))) usa.push({ an: { id: r.anagId, denominazione: r.anagNome }, numero: m[1], dDoc: bluSerial(m[2]), imp: resta });
-      for (const c of usa) {
-        const k = kDoc(c.an.id, c.numero, c.dDoc); c.usata = true; if (esistenti.has(k)) continue;
-        let x = docs.get(k); if (!x) { x = { anagId: c.an.id, nome: c.an.denominazione, numero: c.numero, data: c.dDoc, era: 0, ini: 0, link: [] }; docs.set(k, x); }
-        if (!x.part) x.ini = r2(x.ini + c.imp);
-        x.link.push([r, c.imp]);
-      }
+      const ids = [...new Set((r.righe || []).map(x => x.anagId).filter(Boolean))];
+      voci.push({ r, resta: r2(suGen.reduce((a, x) => a + x.importo, 0)), lista: ids.flatMap(id => cita.get(`${id}|${r.dataReg}`) || []) });
+    }
+    const chiude = (v, c, imp) => {
+      c.imp = r2(c.imp - imp); v.resta = r2(v.resta - imp);
+      const k = kDoc(c.an.id, c.numero, c.dDoc); if (esistenti.has(k)) return;
+      let x = docs.get(k); if (!x) { x = { anagId: c.an.id, nome: c.an.denominazione, numero: c.numero, data: c.dDoc, era: 0, ini: 0, link: [] }; docs.set(k, x); }
+      if (!x.part) x.ini = r2(x.ini + imp);
+      const l = x.link.find(q => q[0] === v.r); if (l) l[1] = r2(l[1] + imp); else x.link.push([v.r, imp]);
+    };
+    // più registrazioni dello stesso giorno: prima gli importi uguali, poi le somme esatte di più fatture, infine per capienza
+    for (const v of voci) { const c = v.lista.find(c => c.imp && Math.abs(c.imp - v.resta) < 0.01); if (c) chiude(v, c, c.imp); }
+    for (const v of voci) {
+      const l = v.lista.filter(c => c.imp > 0).slice(0, 16); if (v.resta < 0.01 || l.length < 2) continue;
+      let sol = null; const giro = (i, q, su) => { if (sol) return; if (Math.abs(q) < 0.01 && su.length) { sol = su; return; } if (i >= l.length || q < 0.005) return; giro(i + 1, r2(q - l[i].imp), su.concat(l[i])); giro(i + 1, q, su); };
+      giro(0, v.resta, []); if (sol) for (const c of sol) chiude(v, c, c.imp);
+    }
+    for (const intero of [true, false]) for (const v of voci) for (const c of v.lista) {
+      if (Math.abs(c.imp) < 0.01 || Math.abs(v.resta) < 0.01 || c.imp * v.resta < 0) continue;
+      if (Math.abs(c.imp) <= Math.abs(v.resta) + 0.005) chiude(v, c, c.imp); else if (!intero && v.resta > 0) chiude(v, c, v.resta);
+    }
+    for (const v of voci) {
+      const m = !v.lista.length && v.r.anagId ? String(v.r.descr || "").match(RE_CITA_DOC) : null;
+      if (m && prima(bluSerial(m[2]))) chiude(v, { an: { id: v.r.anagId, denominazione: v.r.anagNome }, numero: m[1], dDoc: bluSerial(m[2]), imp: v.resta }, v.resta);
     }
     // scadenzario: residuo attuale più quanto pagato nell'anno secondo Blustring
     const perScad = new Map();
