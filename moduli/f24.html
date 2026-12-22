@@ -161,6 +161,12 @@ footer span{font-family:'Courier Prime',monospace;font-size:10px;color:var(--mut
 /* archivio */
 .modal{position:fixed;inset:0;background:rgba(26,26,46,.55);display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;z-index:50}
 .modal[hidden]{display:none}
+.ade-esito{display:flex;gap:14px;align-items:baseline;flex-wrap:wrap;padding:12px 16px;color:#fff;background:var(--green)}
+.ade-esito.ko{background:var(--red)}.ade-esito.av{background:#7a5c00}.ade-esito b{font-size:18px;font-weight:500}.ade-esito span{font-family:'Courier Prime',monospace;font-size:12px}
+.ade-s{margin-top:16px}.ade-s h3{font-size:16px;font-weight:600;margin-bottom:4px}
+.ade-r{display:grid;grid-template-columns:92px 1fr auto;gap:12px;align-items:center;padding:7px 0;border-top:1px solid var(--rule)}
+.ade-t{font-family:'Courier Prime',monospace;font-size:11px;font-weight:700;color:#7a5c00}.ade-r.E .ade-t{color:var(--red)}
+.ade-ok{padding:7px 0;border-top:1px solid var(--rule);color:var(--green)}
 .cl-riga{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-family:'Courier Prime',monospace;font-size:12px;padding:6px 0;border-top:1px solid var(--rule)}
 #inps-codeline:not(:empty){margin-top:12px}
 .cl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px 14px}
@@ -213,6 +219,7 @@ footer span{font-family:'Courier Prime',monospace;font-size:10px;color:var(--mut
       <button class="tab-btn" data-tab="decl" id="tab-decl" hidden>Da dichiarazione</button>
       <button class="tab-btn" data-tab="summary">Riepilogo</button>
       <button class="tab-btn" data-tab="print">Modello ministeriale</button>
+      <button class="tab-btn" data-tab="ade">Controllo AdE</button>
       <button class="tab-btn" data-tab="tel">Invio telematico</button>
     </div>
   </div>
@@ -455,6 +462,21 @@ footer span{font-family:'Courier Prime',monospace;font-size:10px;color:var(--mut
 </div>
 
 <!-- ═══ INVIO TELEMATICO ═══ -->
+<div id="page-ade" class="page">
+  <div>
+    <div class="sec-hdr" style="background:var(--ink)"><span class="sec-num">C</span>
+      <div><div class="sec-title">CONTROLLO AdE</div>
+      <div class="sec-sub">Controlli formali secondo le specifiche tecniche F24 telematico (F24A0)</div></div></div>
+    <div class="sec-body">
+      <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px">
+        <div style="flex:1 1 320px"><label class="field-lbl" for="ade-sel">Delega da controllare</label><select id="ade-sel"></select></div>
+        <button class="btn" id="ade-file-btn">CONTROLLA UN FILE TELEMATICO</button><input type="file" id="ade-file" hidden>
+      </div>
+      <div id="ade-out" aria-live="polite"></div>
+      <p class="print-note" style="margin-top:16px">Gli errori bloccanti impediscono di generare il file telematico; gli avvisi sono punti da verificare. Il controllo ufficiale resta il modulo «Controlli per F24 Telematici» del Desktop Telematico, che usa le tabelle aggiornate dei codici.</p>
+    </div>
+  </div>
+</div>
 <div id="page-tel" class="page">
   <div>
     <div class="sec-hdr" style="background:var(--ink)"><span class="sec-num">T</span>
@@ -890,6 +912,7 @@ function showTab(tab){
   if(tab==='summary') renderSummary();
   if(tab==='print') renderSheets();
   if(tab==='tel') telRender();
+  if(tab==='ade') adeRender();
   if(tab==='ravv') rvCompute();
   window.scrollTo(0,0);
 }
@@ -1341,7 +1364,7 @@ function telItems(){
 function telRender(){
   const items=telItems();
   $('#tel-list').innerHTML=items.length?`<table class="tbl"><thead><tr><th></th><th>Contribuente</th><th>Codice fiscale</th><th>Data versamento</th><th class="r">Saldo</th><th>Controlli</th></tr></thead><tbody>${items.map(it=>{const v=validaDelega(it.st);
-    return `<tr><td><input type="checkbox" class="tel-chk" value="${esc(it.key)}" ${it.cur?'checked':''}></td><td style="font-family:'EB Garamond',serif">${esc(it.label)}</td><td>${esc(it.st.contrib.cf)}</td><td>${it.scad?isoToIt(it.scad):'<span style="color:var(--red)">—</span>'}</td><td class="r">€ ${fmt(v.tot/100)}</td><td>${v.E.length?`<span style="color:var(--red)">${v.E.length} errori</span>`:'<span style="color:var(--green)">✓ pronto</span>'}${v.W.length?` <span style="color:#8a6d00">· ${v.W.length} avvisi</span>`:''}</td></tr>`}).join('')}</tbody></table>`
+    return `<tr><td><input type="checkbox" class="tel-chk" value="${esc(it.key)}" ${it.cur?'checked':''}></td><td style="font-family:'EB Garamond',serif">${esc(it.label)}</td><td>${esc(it.st.contrib.cf)}</td><td>${it.scad?isoToIt(it.scad):'<span style="color:var(--red)">—</span>'}</td><td class="r">€ ${fmt(v.tot/100)}</td><td>${v.E.length?`<button class="btn btn-sm" style="color:var(--red);border-color:var(--red)" data-adevai="${esc(it.key)}">${v.E.length} ${v.E.length===1?'errore':'errori'}</button>`:'<span style="color:var(--green)">✓ pronto</span>'}${v.W.length?` <span style="color:#8a6d00">· ${v.W.length} avvisi</span>`:''}</td></tr>`}).join('')}</tbody></table>`
     :'<div class="arch-empty">Nessuna delega disponibile: compilare un F24 o salvarne uno in archivio.</div>';
   $('#tel-out').innerHTML='';
 }
@@ -1364,14 +1387,189 @@ function telGenera(){
   if(bad){$('#tel-out').innerHTML=html+'<p class="rv-err" style="margin-top:12px">File non generato: correggere gli errori indicati.</p>';return}
   const z=new Rec('Z');z.nu(16,9,nV);z.nu(25,9,prog);
   out=recA(prog).toString()+recs.join('')+z.toString();
+  const ctl=adeFile(out),ctE=[...ctl.G,...ctl.dele.flatMap(d=>d.E)];
+  if(ctE.length){$('#tel-out').innerHTML=html+adeFileHtml(ctl,'da generare')+'<p class="rv-err" style="margin-top:12px">File non generato: il controllo del tracciato ha trovato errori.</p>';return}
   const blob=new Blob([out],{type:'text/plain'});const u=URL.createObjectURL(blob);
   const d=new Date(),nome='F24_'+intm.cf+'_'+d.toISOString().slice(0,10).replace(/-/g,'')+'_'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+'.txt';
   const l=document.createElement('a');l.href=u;l.download=nome;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);
   $('#tel-out').innerHTML=html+`<div class="rv-res" style="grid-template-columns:repeat(4,1fr)"><div><div class="k">File</div><div class="note mono" style="font-size:11px">${esc(nome)}</div></div><div><div class="k">Deleghe (record M)</div><div class="v">${prog}</div></div><div><div class="k">Modelli (record V)</div><div class="v">${nV}</div></div><div><div class="k">Totale addebiti</div><div class="v" style="color:var(--green)">€ ${fmt(totale/100)}</div></div></div>
+  <p style="margin-top:10px;color:var(--green)">✓ Controllo AdE del file superato: tracciato, totali e righe.</p>
   <p class="print-note" style="margin-top:10px">Passi successivi: Desktop Telematico → Entratel → «Controlla» il file, poi «Autentica» e «Invia». Le ricevute di addebito arrivano nella sezione Ricevute.</p>`;
   toast('File telematico generato: '+nome);
 }
 $('#tel-gen').addEventListener('click',telGenera);
+
+/* ═══════════════ CONTROLLO AdE: riproduce i controlli bloccanti delle specifiche tecniche F24 (fornitura F24A0) ═══════════════
+   Livelli: E = errore bloccante, W = avviso. Non sostituisce il modulo «Controlli per F24 Telematici» del Desktop Telematico. */
+const ADE_MESE=new Set(['1001','1002','1004','1012','1019','1020','1038','1040','8947','8948','8949','3802','3847','3848','8950','8951','8952','8953']);
+const ADE_RATA=new Set(['4001','4033','2001','2003','1790','1792','1793','1795','1840','1842','6099','1668','3800','3812','3801','3805','3843','3844','3857']);
+const ADE_VUOTA=new Set(['4034','2002','1791','1794','1841','3813','6013','6031','6032','6033','6034','7085','1989','1990','1991','1993','1994','1998','1940','1941','1944','1945','8901','8902','8904','8907','8918','8926','8940','8941','8944','8945','3850','3851','3852',...MESI.map((m,i)=>String(6001+i))]);
+const ADE_ATTO=new Set(['9001','9002','9006','9007','9526','9527']);
+const ADE_SEZ={erario:'Erario',inps:'INPS',regioni:'Regioni',imu:'IMU e tributi locali',inail:'INAIL',enti:'Altri enti previdenziali',gen:'Dati generali'};
+function adeControlli(st){
+  const out=[],add=(liv,sez,id,f,riga,t)=>out.push({liv,sez,id,f,riga,t}),c=st.contrib,cf=String(c.cf||'').trim().toUpperCase();
+  const dv=st.meta.scadenza||'',annoV=+dv.slice(0,4)||new Date().getFullYear(),MM=/^(0[1-9]|1[0-2])\/(19|20)\d{2}$/;
+  /* anagrafica */
+  if(cf.length===16&&cfValido(cf)){const d=datiDaCF(cf);
+    if(d){if(c.dataNascita&&c.dataNascita!==d.data)add('E','gen',0,'dataNascita',0,`data di nascita diversa da quella del codice fiscale (${isoToIt(d.data)})`);
+      if(c.sesso&&c.sesso!==d.sesso)add('E','gen',0,'sesso',0,`sesso diverso da quello del codice fiscale (${d.sesso})`);
+      if(c.provNascita&&d.prov&&d.prov==='EE'!==(c.provNascita.trim().toUpperCase()==='EE'))add('W','gen',0,'provNascita',0,'provincia di nascita non coerente con il codice fiscale'+(d.comune?` (${d.comune})`:''))}}
+  if(!String(c.comune||'').trim()||!String(c.prov||'').trim()||!String(c.indirizzo||'').trim())add('W','gen',0,'comune',0,'domicilio fiscale incompleto: comune, provincia e indirizzo');
+  if(dv&&RT.lav(dv)!==dv)add('W','gen',0,'scadenza',0,`la data di versamento cade in un giorno non lavorativo o nella sospensione di agosto (primo giorno utile ${isoToIt(RT.lav(dv))})`);
+  /* controlli comuni a ogni riga */
+  const visti={};
+  SEZ_ALL.forEach(sez=>(st[sez]||[]).forEach((r,i)=>{if(!rowFilled(r))return;
+    const n=i+1,E=(t,f)=>add('E',sez,r.id,f,n,t),W=(t,f)=>add('W',sez,r.id,f,n,t),d=cents(r.deb),k=cents(r.cred);
+    if(d&&k)E('debito e credito sulla stessa riga: vanno indicati in alternativa, su due righe','cred');
+    if(d<0||k<0)E('importo negativo','deb');
+    if(sez==='inps'&&!d&&!k)E('riga senza importo','deb');
+    const ch=[sez,r.cod||r.caus,r.rat,r.anno,r.reg,r.ente,r.matr,r.da,r.a,r.ditta,r.nrif,r.pos,d?'D':'C',sez==='imu'?[r.acc,r.sal,r.ravv]:''].join('|');
+    if(visti[ch])W('riga uguale alla riga '+visti[ch]+' (stesso codice e periodo): possibile duplicato','deb');else visti[ch]=n;
+    if(sez==='erario'||sez==='regioni'||sez==='imu'){
+      const cod=String(r.cod||'').trim().toUpperCase();if(!cod)return;
+      const mappa={erario:MAPS.ERARIO,regioni:MAPS.TREG,imu:MAPS.LOC},noto=mappa[sez][cod];
+      if(!/^[0-9A-Z]{4}$/.test(cod))E(`codice tributo «${cod}» non valido: servono 4 caratteri`,'cod');
+      else if(!noto){const alt=Object.keys(mappa).find(s=>mappa[s][cod]);
+        if(alt)E(`il codice ${cod} va nella sezione ${ADE_SEZ[alt]}`,'cod');else W(`codice ${cod} non presente nell’elenco dell’app: verificarlo sul sito dell’Agenzia`,'cod')}
+      const anno=String(r.anno||'').trim();
+      if(!anno){if(noto)E(`${cod}: anno di riferimento mancante`,'anno');else W(`${cod}: anno di riferimento non indicato`,'anno')}
+      else if(/^\d{4}$/.test(anno)&&(+anno<1990||+anno>annoV))(+anno<1990?E:W)(`${cod}: anno di riferimento ${anno} non coerente con la data di versamento`,'anno');
+      const rt=rat4(r.rat);
+      if(rt&&!/^[0-9A-Z]{4}$/.test(rt))E(`${cod}: rateazione/mese «${r.rat}» non valido (4 caratteri)`,'rat');
+      else if(d&&!k){
+        if(ADE_MESE.has(cod)){if(!/^00(0[1-9]|1[0-2])$/.test(rt))E(`${cod}: indicare il mese di riferimento nel formato 00MM (es. 0011)`,'rat')}
+        else if(ADE_RATA.has(cod)){const m=rt.match(/^(\d\d)(\d\d)$/);
+          if(!m||m[1]==='00'||+m[1]>+m[2])E(`${cod}: indicare la rateazione come numero di rata e totale rate (es. 0101 in unica soluzione)`,'rat')}
+        else if(ADE_VUOTA.has(cod)&&rt&&rt!=='0101')W(`${cod}: il campo rateazione non va compilato`,'rat')}
+      if(sez==='regioni'&&/^\d{2}$/.test(r.reg||'')&&!MAPS.REG[r.reg])E(`codice regione ${r.reg} inesistente`,'reg');
+      if(sez==='imu'){const en=String(r.ente||'').trim().toUpperCase(),cam=/^385[012]$/.test(cod);
+        if(cam&&en&&!/^[A-Z]{2}$/.test(en))E(`${cod}: per il diritto camerale il codice ente è la sigla della provincia`,'ente');
+        if(!cam&&/^[A-Z]{2}$/.test(en))E(`${cod}: indicare il codice catastale del comune, non la provincia`,'ente');
+        if(/^[A-Z]\d{3}$/.test(en)&&!BF_IT.has(en))E(`codice comune ${en} inesistente`,'ente');
+        if(isImu(cod)&&!/^392[34]$/.test(cod)&&d){
+          if(!/^[1-9]\d{0,2}$/.test(String(r.nimm||'').trim().replace(/^0+/,'')))E(`${cod}: numero immobili mancante`,'nimm');
+          if(!r.acc&&!r.sal)W(`${cod}: barrare Acconto o Saldo (entrambi se in unica soluzione)`,'acc')}
+        if(isImu(cod)&&k){const deb=(st.imu||[]).filter(x=>isImu(x.cod)&&String(x.ente||'').trim().toUpperCase()===en).reduce((s,x)=>s+cents(x.deb),0),cr=(st.imu||[]).filter(x=>isImu(x.cod)&&String(x.ente||'').trim().toUpperCase()===en).reduce((s,x)=>s+cents(x.cred),0);
+          if(deb<cr)W(`${cod}: il credito IMU richiede un debito IMU verso lo stesso comune almeno di pari importo`,'cred')}}
+    }
+    if(sez==='inps'){const ca=String(r.caus||'').trim().toUpperCase(),m=String(r.matr||'').replace(/\s/g,'');
+      if(ca&&!MAPS.INPS[ca])W(`causale ${ca} non presente nell’elenco dell’app: verificarla nella tabella INPS`,'caus');
+      if(!m)E(`${ca||'INPS'}: matricola o codice INPS mancante`,'matr');
+      else if(CL_CAUS.test(ca)&&!/^\d{17}$/.test(m))E(`${ca}: il codice INPS deve avere 17 cifre`,'matr');
+      if(/^0+$/.test(r.sede||''))E('codice sede INPS non valido','sede');
+      if(!r.da)(CL_CAUS.test(ca)?E:W)(`${ca||'INPS'}: periodo di riferimento mancante`,'da');
+      if(CL_CAUS.test(ca)&&r.da&&!r.a)E(`${ca}: periodo «a» mancante`,'a')}
+    if(sez==='inail'&&r.caus&&r.caus.toUpperCase()!=='P')W(`causale INAIL ${r.caus} insolita: per i premi si usa P`,'caus');
+    if(sez==='enti'){const en=String(st.entiCodice||'').trim();
+      if(en&&!/^000[1-4]$/.test(en))W(`codice ente ${en} non compreso fra quelli delle specifiche (0001–0004)`,'caus');
+      if(en!=='0002'&&!String(r.sede||'').trim())E('codice sede dell’ente mancante','sede');
+      if(en!=='0003'&&!String(r.pos||'').trim())E('codice posizione mancante','pos')}
+    if((sez==='inps'||sez==='enti')&&MM.test(r.da||'')&&MM.test(r.a||'')){const q=x=>x.slice(3)+x.slice(0,2);if(q(r.da)>q(r.a))E('periodo di riferimento: l’inizio è successivo alla fine','da')}
+  }));
+  /* dati di sezione */
+  const er=(st.erario||[]).filter(rowFilled),conAtto=er.filter(r=>ADE_ATTO.has(String(r.cod).trim())),atto=String(st.erarioAtto||'').trim();
+  if(conAtto.length&&!/[1-9]/.test(atto))add('E','erario',conAtto[0].id,'erarioAtto',0,`codice atto mancante: è obbligatorio per il codice ${conAtto[0].cod} (è riportato sulla comunicazione)`);
+  if(atto&&!/^\d{1,11}$/.test(atto))add('E','erario',0,'erarioAtto',0,'codice atto non numerico');
+  if(st.erarioUfficio&&!/^[0-9A-Z]{3}$/i.test(st.erarioUfficio))add('E','erario',0,'erarioUfficio',0,'codice ufficio: servono 3 caratteri');
+  if(parseAmt(st.imuDetrazione)&&!(st.imu||[]).some(r=>String(r.cod).trim()==='3912'))add('W','imu',0,'imuDetrazione',0,'detrazione indicata senza il codice 3912 (abitazione principale)');
+  const cr=['4001','2003','3800','6099'].filter(x=>['erario','regioni'].some(s=>(st[s]||[]).some(r=>String(r.cod).trim()===x&&cents(r.cred)>500000)));
+  if(cr.length)add('W','gen',0,'',0,`credito ${cr.join(', ')} oltre 5.000 €: verificare dichiarazione già presentata e visto di conformità, salvo esonero`);
+  return out;
+}
+/* unione con i controlli di base, senza ripetizioni */
+const _validaBase=validaDelega;
+validaDelega=function(st){
+  const v=_validaBase(st),x=adeControlli(st);
+  v.base={E:[...v.E],W:[...v.W]};v.ade=x;
+  const t=o=>(o.sez==='gen'?'':ADE_SEZ[o.sez]+(o.riga?` riga ${o.riga}`:'')+': ')+o.t;
+  v.E.push(...x.filter(o=>o.liv==='E').map(t));v.W.push(...x.filter(o=>o.liv==='W').map(t));
+  return v;
+};
+
+/* controllo di un file telematico F24A0, anche prodotto da un altro programma */
+function adeFile(txt){
+  const G=[],dele=[],r=String(txt).replace(/\x1a/g,'').split(/\r\n|\n|\r/);while(r.length&&!r[r.length-1].trim())r.pop();
+  const g=(s,p,l)=>s.slice(p-1,p-1+l),n=(s,p,l)=>+g(s,p,l)||0,imp=v=>v?fmt(v/100):'',per=v=>/[1-9]/.test(v)?v.slice(0,2)+'/'+v.slice(2):'',nz=v=>/[1-9]/.test(v)?v:'';
+  if(!r.length||r[0][0]!=='A'||g(r[0],16,5)!=='F24A0')return {G:['il file non è una fornitura F24 da intermediari (codice F24A0 assente nel record A)'],dele};
+  r.forEach((s,i)=>{if(s.length!==1898)G.push(`record ${i+1} (${s[0]||'?'}): lunghezza ${s.length+2} caratteri invece di 1.900`);else if(s[1897]!=='A')G.push(`record ${i+1}: manca il carattere di controllo «A» in fondo`)});
+  if(/[^\r]\n/.test(txt))G.push('fine riga non conforme: ogni record deve chiudersi con CR e LF');
+  if(G.length)return {G,dele};
+  if(!cfValido(g(r[0],23,16)))G.push('record A: codice fiscale del fornitore errato');
+  const z=r[r.length-1];if(z[0]!=='Z')G.push('manca il record Z di coda');
+  let cur=null,nV=0;
+  r.slice(1,z[0]==='Z'?-1:undefined).forEach((s,i)=>{const pos=i+2;
+    if(s[0]==='M'){cur={m:s,v:[],E:[],st:freshState()};SEZ_ALL.forEach(k=>cur.st[k]=[]);dele.push(cur);
+      const d=g(s,482,8),dv=g(s,1888,10).split('-');Object.assign(cur.st.contrib,{cf:g(s,2,16).trim(),comune:g(s,288,40).trim(),prov:g(s,328,2).trim(),indirizzo:g(s,335,35).trim(),
+        cognome:(g(s,438,24).trim()||g(s,518,55).trim()),nome:g(s,462,20).trim(),dataNascita:/[1-9]/.test(d)?`${d.slice(4)}-${d.slice(2,4)}-${d.slice(0,2)}`:'',sesso:g(s,490,1).trim(),comuneNascita:g(s,491,25).trim(),provNascita:g(s,516,2).trim(),
+        codIdent:g(s,573,2).trim(),cfCoobbligato:g(s,575,16).trim(),iban:g(s,1741,27).trim(),cfTitolare:g(s,1770,16).trim()});
+      cur.st.meta.scadenza=dv.length===3?`${dv[2]}-${dv[1]}-${dv[0]}`:'';if(n(s,18,8)!==dele.length)cur.E.push(`record M: progressivo ${n(s,18,8)} invece di ${dele.length}`)}
+    else if(s[0]==='V'){nV++;if(!cur){G.push(`record ${pos}: record V senza record M`);return}cur.v.push(s)}
+    else G.push(`record ${pos}: tipo «${s[0]}» non previsto`)});
+  if(z[0]==='Z'){if(n(z,16,9)!==nV)G.push(`record Z: ${n(z,16,9)} record V dichiarati, ${nV} presenti`);if(n(z,25,9)!==dele.length)G.push(`record Z: ${n(z,25,9)} record M dichiarati, ${dele.length} presenti`)}
+  dele.forEach(D=>{const st=D.st,E=D.E;let tot=0;if(!D.v.length)E.push('nessun record V (dati contabili)');
+    D.v.forEach((s,q)=>{const T='modello '+(q+1);
+      if(g(s,2,16)!==g(D.m,2,16)||g(s,18,8)!==g(D.m,18,8))E.push(T+': codice fiscale o progressivo diversi dal record M');
+      if(ddmmyyyy(st.meta.scadenza)!==g(s,1808,8))E.push(T+': data di versamento diversa dal record M');
+      if(g(s,90,1)!=='A'){D.altro=1;tot+=n(s,1793,15);return}
+      let fin=0;const chiudi=(nome,p,righe)=>{const d=righe.reduce((a,x)=>a+x[0],0),k=righe.reduce((a,x)=>a+x[1],0),usata=d||k;
+        if(n(s,p,15)!==d||n(s,p+15,15)!==k)E.push(`${T}, ${nome}: i totali non corrispondono alla somma delle righe`);
+        const sg=g(s,p+30,1),at=!usata?' ':k>d?'N':'P';if(sg!==at&&(usata||sg!=='P'))E.push(`${T}, ${nome}: segno del saldo «${sg}» errato`);
+        if(n(s,p+31,15)!==Math.abs(d-k))E.push(`${T}, ${nome}: saldo errato`);fin+=d-k};
+      const A=[];const leggi=(sez,N,f)=>{const a=[];for(let i=0;i<N;i++){const o=f(i);a.push([o.d,o.k]);const w={...EMPTY[sez](),...o.r,deb:imp(o.d),cred:imp(o.k)};if(rowFilled(w))st[sez].push(w)}return a};
+      const t=(p,l)=>g(s,p,l).trim();
+      chiudi('Erario',453,leggi('erario',6,i=>{const b=105+58*i;return{d:n(s,b+28,15),k:n(s,b+43,15),r:{cod:t(b,4),rat:t(b+20,4),anno:nz(t(b+24,4))}}}));
+      st.erarioUfficio=st.erarioUfficio||t(91,3);st.erarioAtto=st.erarioAtto||nz(t(94,11));
+      chiudi('INPS',767,leggi('inps',4,i=>{const b=499+67*i;return{d:n(s,b+37,15),k:n(s,b+52,15),r:{sede:nz(t(b,4)),caus:t(b+4,4),matr:t(b+8,17),da:per(g(s,b+25,6)),a:per(g(s,b+31,6))}}}));
+      chiudi('Regioni',989,leggi('regioni',4,i=>{const b=813+44*i;return{d:n(s,b+14,15),k:n(s,b+29,15),r:{reg:nz(t(b,2)),cod:t(b+2,4),rat:t(b+6,4),anno:nz(t(b+10,4))}}}));
+      chiudi('IMU e tributi locali',1325,leggi('imu',4,i=>{const b=1053+68*i,f=p=>g(s,b+p,1)==='1';if(n(s,b+11,15))st.imuDetrazione=imp(n(s,b+11,15));return{d:n(s,b+38,15),k:n(s,b+53,15),r:{ente:t(b,4),ravv:f(4),var:f(5),acc:f(6),sal:f(7),nimm:nz(t(b+8,3)).replace(/^0+/,''),cod:t(b+26,4),rat:t(b+30,4),anno:nz(t(b+34,4))}}}));
+      chiudi('INAIL',1527,leggi('inail',3,i=>{const b=1371+52*i;return{d:n(s,b+22,15),k:n(s,b+37,15),r:{sede:nz(t(b,5)),ditta:nz(t(b+5,8)),cc:n(s,b+22,15)||n(s,b+37,15)?t(b+13,2):'',nrif:nz(t(b+15,6)),caus:t(b+21,1)}}}));
+      st.entiCodice=st.entiCodice||nz(t(1573,4));
+      chiudi('Altri enti',1697,leggi('enti',2,i=>{const b=1577+60*i;return{d:n(s,b+30,15),k:n(s,b+45,15),r:{sede:t(b,5),caus:t(b+5,4),pos:nz(t(b+9,9)),da:per(g(s,b+18,6)),a:per(g(s,b+24,6))}}}));
+      if(fin<0)E.push(T+': i crediti superano i debiti, il saldo finale deve essere almeno zero');
+      if(n(s,1793,15)!==Math.max(0,fin))E.push(T+': saldo finale diverso dalla somma dei saldi di sezione');tot+=n(s,1793,15)});
+    D.tot=tot;if(cents(g(D.m,1873,15).trim())!==tot)E.push('record M: il saldo totale non corrisponde alla somma dei saldi finali dei modelli');
+    if(D.altro)D.W=['tipo di modello diverso dall’ordinario (accise o elementi identificativi): righe non controllate'];
+    else{const sv=intm.origine;intm.origine=g(r[0],440,1)==='Y'?'Y':'E';try{const v=validaDelega(st);
+      E.push(...v.E.filter(x=>!/^modello \d+: saldo finale negativo/.test(x)));D.W=v.W}finally{intm.origine=sv}}
+  });
+  return {G,dele,nV};
+}
+
+/* scheda «Controllo AdE» */
+const adeRiga=(liv,t,btn)=>`<div class="ade-r ${liv}"><span class="ade-t">${liv==='E'?'BLOCCANTE':'AVVISO'}</span><span>${esc(t)}</span>${btn||''}</div>`;
+const adeEsito=(e,w)=>`<div class="ade-esito ${e?'ko':w?'av':'ok'}"><b>${e?'Controllo non superato':'Controllo superato'}</b><span>${e?`${e} ${e===1?'errore bloccante':'errori bloccanti'}`:'nessun errore bloccante'}${w?` · ${w} ${w===1?'avviso':'avvisi'}`:''}</span></div>`;
+function adeRender(){
+  const it=telItems(),sel=$('#ade-sel'),pr=sel.value;
+  sel.innerHTML=it.length?it.map(x=>`<option value="${esc(x.key)}">${esc(x.label)}${x.scad?' · '+isoToIt(x.scad):''}</option>`).join(''):'<option value="">Nessuna delega</option>';
+  if(it.some(x=>x.key===pr))sel.value=pr;adeMostra();
+}
+function adeMostra(){
+  const x=telItems().find(i=>i.key===$('#ade-sel').value),box=$('#ade-out');
+  if(!x){box.innerHTML='<div class="arch-empty">Nessuna delega da controllare: compilare un F24, salvarne uno in archivio o scegliere un file telematico.</div>';return}
+  const v=validaDelega(x.st),B=(o)=>x.cur&&o.sez?`<button class="btn btn-sm" data-ade="${o.sez}|${o.id&&state[o.sez]?x.st[o.sez].findIndex(r=>r.id===o.id):-1}|${o.f||''}">CORREGGI</button>`:'';
+  const base=(l)=>v.base[l].map(t=>({liv:l,sez:'',t}));
+  const tutti=[...base('E'),...base('W'),...v.ade],e=v.E.length,w=v.W.length;
+  let h=adeEsito(e,w);
+  ['gen','erario','inps','regioni','imu','inail','enti'].forEach(s=>{const re={inps:/^INPS/,regioni:/^(Regioni:|riga regioni)/,imu:/^(IMU\/locali|riga imu)/,inail:/^INAIL/,enti:/^Altri enti/,erario:/^riga erario/};
+    const di=o=>o.sez||Object.keys(re).find(k=>re[k].test(o.t))||'gen';
+    const q=tutti.filter(o=>di(o)===s).sort((a,b)=>a.liv.localeCompare(b.liv)),usata=s==='gen'||(x.st[s]||[]).some(rowFilled);if(!usata&&!q.length)return;
+    h+=`<div class="ade-s"><h3>${ADE_SEZ[s]}</h3>${q.length?q.map(o=>adeRiga(o.liv,(o.riga?`Riga ${o.riga} – `:'')+o.t,B({...o,sez:s}))).join(''):'<div class="ade-ok">✓ nessuna anomalia</div>'}</div>`});
+  box.innerHTML=h;
+}
+function adeFileHtml(R,nome){
+  const e=R.G.length+R.dele.reduce((s,d)=>s+d.E.length,0),w=R.dele.reduce((s,d)=>s+(d.W||[]).length,0);
+  return `<p class="print-note" style="margin-bottom:8px">File: ${esc(nome)} · ${R.dele.length} ${R.dele.length===1?'delega':'deleghe'}${R.nV?` · ${R.nV} ${R.nV===1?'modello':'modelli'}`:''}</p>`+adeEsito(e,w)+
+    (R.G.length?`<div class="ade-s"><h3>Struttura del file</h3>${R.G.slice(0,50).map(t=>adeRiga('E',t)).join('')}</div>`:'')+
+    R.dele.map((d,i)=>`<div class="ade-s"><h3>${i+1}. ${esc([d.st.contrib.cognome,d.st.contrib.nome].filter(Boolean).join(' ')||d.st.contrib.cf)} · € ${fmt((d.tot||0)/100)}</h3>${d.E.map(t=>adeRiga('E',t)).join('')}${(d.W||[]).map(t=>adeRiga('W',t)).join('')}${d.E.length||(d.W||[]).length?'':'<div class="ade-ok">✓ nessuna anomalia</div>'}</div>`).join('');
+}
+$('#ade-sel').addEventListener('change',adeMostra);
+$('#tel-list').addEventListener('click',e=>{const b=e.target.closest('[data-adevai]');if(!b)return;showTab('ade');$('#ade-sel').value=b.dataset.adevai;adeMostra()});
+$('#ade-file-btn').addEventListener('click',()=>$('#ade-file').click());
+$('#ade-file').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{$('#ade-out').innerHTML=adeFileHtml(adeFile(new TextDecoder('windows-1252').decode(await f.arrayBuffer())),f.name)}catch(err){$('#ade-out').innerHTML=adeRiga('E','file non leggibile: '+(err.message||err))}});
+$('#ade-out').addEventListener('click',e=>{const b=e.target.closest('[data-ade]');if(!b)return;const [s,i,f]=b.dataset.ade.split('|');showTab('form');
+  const r=s!=='gen'&&state[s]&&state[s][+i],el=(r&&(document.querySelector(`[data-sec="${s}"][data-id="${r.id}"][data-f="${f||'cod'}"]`)))||(f&&document.querySelector(`[data-g="${f}"],[data-c="${f}"],[data-m="${f}"]`))||(s==='gen'?$('#cf-input'):$('#'+s+'-rows'));
+  if(el){el.scrollIntoView({block:'center'});if(el.focus)el.focus()}});
 
 /* ═══════════════ ARCHIVIO CONTRIBUENTI ═══════════════ */
 const ARCH='f24-archivio-v1';
