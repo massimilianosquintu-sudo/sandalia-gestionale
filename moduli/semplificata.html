@@ -339,8 +339,9 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
         <p class="note">Emesse e ricevute si distinguono dalla partita IVA dell'azienda. Le fatture XML producono la scrittura in partita doppia e la riga del registro IVA; i PDF li legge l'agente AI.</p>
       </div>
       <div class="card">
-        <h2>Movimenti bancari</h2>
-        <label class="fld" for="sel-banca">Conto bancario<select id="sel-banca"></select></label>
+        <h2>Movimenti bancari e carte di credito</h2>
+        <label class="fld" for="sel-banca">Conto bancario o carta di credito<select id="sel-banca"></select></label>
+        <div class="notice" id="carta-avviso" hidden></div>
         <div class="drop" id="drop-banca" tabindex="0" role="button" aria-label="Seleziona l'estratto conto da caricare">
           <strong>Trascina qui l'estratto conto</strong>
           <span class="hint">Excel o CSV della banca, file per Blustring, oppure PDF</span>
@@ -2140,7 +2141,7 @@ const REGOLE_TERZI = [
   [/pignorament|cessione (del )?quinto/, /pignoramenti/i, "39.07.91", "Trattenute su retribuzioni versate a terzi"],
   [/stipend|retribuz|cedolin|emolument|mensilit[aà]|tredicesim|quattordicesim|salari|busta paga/, /^personale c\/retribuzioni$/i, "39.07.01", "Pagamento retribuzioni: chiude il debito verso il personale", /consulen|fattur|parcell|pro ?forma|prestazion/],
   [/sindacat|quote sindacali/, /^sindacati c\/ritenute/i, "39.05.07", "Quote sindacali trattenute"],
-  [/carta di credito|estratto (conto )?carta|saldo carta|addebito carta|american express|\bamex\b|\bnexi\b|cartasi|diners/, /carte di credito|em\.car\.cred/i, "39.05.19", "Addebito riepilogativo della carta di credito"],
+  [/cart[ae] di credito|estratto (conto )?carta|saldo carta|addebito carta|american express|\bamex\b|\bnexi\b|cartasi|diners/, /carte di credito|em\.car\.cred/i, "39.05.19", "Addebito riepilogativo della carta di credito"],
   [/agenzia (delle )?entrate.?riscossione|\bader\b|equitalia|cartell[ae] esattorial|rottamazione/, /agenzia riscossione/i, "35.07.97", "Pagamento all'Agente della riscossione"],
   [/dividend|distribuzione (degli )?utili|utili ai soci/, /^soci c\/utili/i, "39.09.03", "Utili distribuiti ai soci"],
   [/finanziament\w* (dei |del |da )?soc|versament\w* (in conto )?soc|socio c\/finanz/, /^soci c\/finanziamento infruttifero/i, "31.03.15", "Finanziamento dei soci"],
@@ -2373,7 +2374,7 @@ function propostaMovimento1(m, contoBanca, fonte, file) {
   if (lordo !== A) note.push(`Accredito al netto della ritenuta d'acconto sul bonifico: lordo ${num(lordo)} €, ritenuta ${num(m.ritenuta)} € (${m.ritDaDescr ? "ricavata dalla descrizione" : "indicata dall'agente"})`);
   const aperteC = partiteAperte("C", null, true), aperteF = partiteAperte("F", null, true), aperte = [...aperteC, ...aperteF];
   // con lo stesso nome tra clienti e fornitori si preferisce l'anagrafica del verso del movimento
-  const an = anagDelMovimento(m, tipo) || anagDelMovimento(m, null);
+  const an = m.senzaAnag ? null : anagDelMovimento(m, tipo) || anagDelMovimento(m, null);
   // 1. scadenze indicate dall'agente
   if ((m.partite || []).length) {
     const sel = m.partite.map(p => { const x = aperte.find(a => a.r.id === p.id); if (!x) return null; const v = Math.abs(Number(p.importo) || 0); return { x, v: r2(Math.sign(x.residuo) * Math.min(Math.abs(x.residuo), v || Math.abs(x.residuo))) }; }).filter(Boolean);
@@ -2707,6 +2708,131 @@ function estrattoDaPdf(pagine) {
   const okTot = tot.in !== undefined && tot.out !== undefined && Math.abs(ent - tot.in) < 0.01 && Math.abs(usc - tot.out) < 0.01;
   return { movs: movs.map(({ x0, y, ...m }) => ({ ...m, descr: m.descr.replace(/\s+/g, " ").trim() })), colonne: !!col, ok: movs.length > 0 && (okSaldi || okTot), okSaldi, okTot, ini, fin, ent, usc, tot };
 }
+/* ---------- carte di credito ----------
+   ogni spesa va in avere del debito verso la carta; l'addebito mensile in banca lo chiude */
+const CARTA_STD = "39.05.19", CARTA_VECCHIO = "39.05.51";
+const contoCarta = () => foglia(CARTA_STD);
+const RE_CARTE = /cart[ae] di credito/i;
+/* estratto conto della carta (UniCredit e simili): righe con data, riferimento e importo; la descrizione sta sopra e sotto e
+   termina con la data dell'operazione. Si accetta solo se la somma coincide con il totale dell'estratto */
+function cartaDaPdf(pagine) {
+  const righe = pagine.flatMap((p, i) => p.map(r => ({ p: i, y: r.y, t: r.t, s: r.t.map(x => x.s).join(" ") })));
+  const tutto = righe.map(r => r.s).join("\n"); if (!/estratto\s+conto/i.test(tutto) || !RE_CARTE.test(tutto) || !/numero carta|dati della carta|conto carta/i.test(tutto)) return null;
+  const val = x => Number(x.replace(/\./g, "").replace(",", ".")), RI = /^-?\d{1,3}(\.\d{3})*,\d{2}-?$/, RD = /^\d{2}[.\/]\d{2}[.\/](\d{2}|\d{4})$/;
+  const iso = d => { const [g, m, a] = d.split(/[.\/]/); return `${a.length === 2 ? "20" + a : a}-${m}-${g}`; };
+  const tot = tutto.match(/totale operazioni\s+(-?[\d.]+,\d{2}-?)/i) || tutto.match(/totale in pagamento\s+(-?[\d.]+,\d{2}-?)/i), add = tutto.match(/addebito in conto corrente\s+(\d{2}[.\/]\d{2}[.\/]\d{2,4})/i);
+  const ult = (tutto.match(/numero carta:?\s*([*\d ]+)/i)?.[1] || "").replace(/\D/g, "").slice(-4), movs = [];
+  for (let p = 0; p < pagine.length; p++) {
+    const R = righe.filter(r => r.p === p), iH = R.findIndex(r => /registrazione/i.test(r.s) && /operazione/i.test(r.s)); if (iH < 0) continue;
+    const iF = R.findIndex((r, i) => i > iH && /^totale\b/i.test(r.s)), corpo = R.slice(iH + 1, iF < 0 ? undefined : iF);
+    const anc = corpo.filter(r => RD.test(r.t[0].s) && RI.test(r.t[r.t.length - 1].s)).map(r => ({ y: r.y, reg: iso(r.t[0].s), rif: /^[A-Z]{0,3}\d{4,}$/.test(r.t[1]?.s || "") ? r.t[1].s : "", imp: r.t[r.t.length - 1].s, x0: r.t[1]?.x2 || r.t[0].x2, x1: r.t[r.t.length - 1].x, d: [] }));
+    for (const r of corpo) {
+      const a = anc.slice().sort((x, y) => Math.abs(x.y - r.y) - Math.abs(y.y - r.y))[0]; if (!a || Math.abs(a.y - r.y) > 14) continue;
+      const t = r.y === a.y ? r.t.slice(a.rif ? 2 : 1, -1) : r.t; if (t.length) a.d.push({ y: r.y, s: t.map(x => x.s).join(" ") });
+    }
+    for (const a of anc) {
+      let d = a.d.sort((x, y) => y.y - x.y).map(x => x.s).join(" "); const m = d.match(/(\d{2}[.\/]\d{2}[.\/]\d{2,4})(?!.*\d{2}[.\/]\d{2}[.\/]\d{2})/);
+      if (m) d = d.replace(m[1], "").replace(/\s+/g, " ").trim();
+      const v = val(a.imp.replace(/-/g, "")), cred = /-/.test(a.imp) || /^(storno|accredito|rimborso|riaccredito)/i.test(d);
+      movs.push({ data: m ? iso(m[1]) : a.reg, importo: cred ? v : -v, descr: d });
+    }
+  }
+  if (!movs.length) return null;
+  const totale = tot ? val(tot[1].replace(/-/g, "")) : null, somma = r2(-movs.reduce((a, m) => a + m.importo, 0));
+  return { movs, totale, somma, ok: totale !== null && Math.abs(totale - somma) < 0.01, addebito: add ? iso(add[1]) : "", carta: ult };
+}
+/* fornitore dal nome dell'esercente, spesso abbreviato e seguito dalla città ("FUTURSOLUTION SRL CAGLIARI", "SASSARI INGROSSO FORNI SASSARI") */
+const PAROLE_COMUNI = /^(sassari|sardegna|cagliari|olbia|alghero|nuoro|oristano|porto|italia|rist|ristorante|bar|hotel|casa|ferramenta|farmacia|auto|edil|edile|il|la|lo|le|i|gli|san|santa|sant|new|centro|gruppo|market|super)$/i;
+function fornitoreCarta(nome) {
+  const P = x => normNome(x).split(" ").filter(Boolean), A = P(nome), a = A.join(""); if (!a) return null;
+  const cand = S.anag.filter(x => x.tipo === "F").map(x => {
+    const B = P(x.denominazione), b = B.join(""); if (!b) return null;
+    let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++;
+    if (b.length <= 5) return B[0] === A[0] && B.length === 1 ? { x, n } : null;
+    const min = PAROLE_COMUNI.test(A[0]) || PAROLE_COMUNI.test(B[0]) ? Math.min((B[0] + (B[1] || "")).length, B[0].length + 5) : Math.max(5, Math.min(A[0].length, B[0].length, 8));
+    return n >= min && n >= Math.min(5, b.length) && !(PAROLE_COMUNI.test(B[0]) && B.length > 1 && n <= B[0].length) ? { x, n } : null;
+  }).filter(Boolean).sort((p, q) => q.n - p.n);
+  if (!cand.length || (cand[1] && cand[1].n === cand[0].n)) return null;
+  return cand[0].x;
+}
+function esercente(descr) { return String(descr || "").replace(/^(pagamento( contactless)?|acquisto( carburante)?|spesa|operazione|storno|accredito)\s+/i, "").trim(); }
+/* proposte dalle spese della carta (importi negativi) */
+function proposteCarta(movs, file, fonte, dopo) {
+  const cc = contoCarta(), gia = S.regs.filter(r => (r.righe || []).some(x => (x.conto === cc || x.conto === CARTA_VECCHIO) && x.avere > 0));
+  const L = movs.map(m => {
+    const nome = m.nome || esercente(m.descr), carb = /carburant|benzin|gasolio/i.test(m.descr || ""), an = m.anagId ? S.anag.find(a => a.id === m.anagId) : m.importo < 0 ? fornitoreCarta(nome) : null;
+    return { ...m, nome, causale: m.importo < 0 ? "10" : "90", carb, ...(an ? { anagId: an.id } : { senzaAnag: true }), ...(!an && carb && !m.conto && contoOk(foglia("59.01.01")) ? { conto: foglia("59.01.01"), fonteConto: "dalla causale" } : {}) };
+  });
+  let i = 0;
+  return proposteMovimenti(L, cc, fonte, file, p => {
+    const m = L[i++];
+    if (m.carb && m.conto) p.anomalie.push("Carburante: cerca la fattura elettronica del distributore; se c'è, scegli il fornitore al posto del costo (senza fattura l'IVA non si detrae)");
+    if (m.anagId && !(p.reg.abbinamenti || []).length) p.note.push(`Esercente «${m.nome}» riconosciuto come ${S.anag.find(a => a.id === m.anagId)?.denominazione}`);
+    const x = m.importo < 0 && gia.find(r => (r.righe || []).some(y => (y.conto === cc || y.conto === CARTA_VECCHIO) && Math.abs(y.avere + m.importo) < 0.01) && Math.abs(new Date(r.dataReg) - new Date(m.data)) <= 4 * 864e5 && r.mov?.conto !== cc);
+    if (x) p.anomalie.push(`Forse già registrata il ${itDate(x.dataReg)}: ${String(x.descr || "").slice(0, 60)}`);
+    if ((p.reg.abbinamenti || []).length > 3) p.anomalie.push(`Combinazione di ${p.reg.abbinamenti.length} fatture trovata solo per importo: verificala`);
+    if (dopo) dopo(p);
+  });
+}
+/* negli estratti delle carte le spese sono di solito positive: qui servono negative */
+function segnoCarta(movs) { const pos = movs.filter(m => m.importo > 0).length; return pos > movs.length / 2 ? movs.map(m => ({ ...m, importo: -m.importo })) : movs; }
+async function acquisisciCarta(f, ec) {
+  const cc = contoCarta();
+  log(f.name, `Estratto della carta${ec.carta ? ` …${ec.carta}` : ""}: ${ec.movs.length} operazioni per ${num(ec.somma)} €, come il totale dell'estratto`, "ok");
+  if (ec.addebito) {
+    const righe = r => (r.righe || []).some(x => x.dare > 0 && Math.abs(x.dare - ec.totale) < 0.01 && (x.conto === cc || x.conto === CARTA_VECCHIO)) || (r.mov && Math.abs(r.mov.importo + ec.totale) < 0.01);
+    const vicino = r => Math.abs(new Date(r.dataReg) - new Date(ec.addebito)) <= 6 * 864e5, x = S.regs.find(r => vicino(r) && righe(r)), y = !x && S.coda.find(q => vicino(q.reg) && righe(q.reg));
+    log(f.name, x ? `Addebito in banca di ${num(ec.totale)} € trovato il ${itDate(x.dataReg)}${(x.righe || []).some(r => r.conto === cc) ? "" : `: controlla che sia registrato in dare di ${cc}`}` : y ? `Addebito in banca di ${num(ec.totale)} € tra le proposte da confermare` : `Addebito in banca di ${num(ec.totale)} € previsto il ${itDate(ec.addebito)}: non ancora registrato`, x || y ? "ok" : "work");
+  }
+  await accoda(proposteCarta(ec.movs, f.name, "banca"));
+}
+/* debito verso le carte importato da Blustring in 39.05.51 (debiti diversi): si porta sul conto delle carte */
+function cartaDaSpostare() {
+  // in 39.05.51 Blustring porta anche altri debiti: le righe della carta si riconoscono dal conto Blustring della stessa registrazione
+  const az = aziendaCorrente(), cc = contoCarta(); if (!az || !contoOk(cc) || !contoOk(CARTA_VECCHIO) || cc === CARTA_VECCHIO) return null;
+  const sulVecchio = S.regs.filter(r => (r.righe || []).some(x => x.conto === CARTA_VECCHIO)), mie = sulVecchio.filter(r => r.fonte !== "blustring" && RE_CARTE.test(`${r.descr || ""} ${r.mov?.descr || ""}`));
+  const daBlu = sulVecchio.filter(r => r.fonte === "blustring" && RE_CARTE.test(r.descr || "")).length, sposta = r => ({ ...r, righe: r.righe.map(x => x.conto === CARTA_VECCHIO ? { ...x, conto: cc } : x) });
+  if (!BLU.ric) return { n: mie.length + daBlu, servonoFile: daBlu > 0, mod: mie.map(sposta) };
+  const perN = new Map(BLU.ric.regs.map(R => [String(R.n), R])), mod = mie.map(sposta), cod = new Set(); let saldo = 0;
+  for (const r of sulVecchio) {
+    const R = r.fonte === "blustring" && r.numBlustring != null ? perN.get(String(r.numBlustring)) : null; if (!R) continue;
+    const l = R.righe.filter(x => RE_CARTE.test(x.dconto || "")), usate = new Set(); if (!l.length) continue;
+    let c = false; const righe = r.righe.map(x => {
+      if (x.conto !== CARTA_VECCHIO) return x;
+      const k = l.findIndex((y, n) => !usate.has(n) && Math.abs((y.dare || 0) - x.dare) < 0.005 && Math.abs((y.avere || 0) - x.avere) < 0.005); if (k < 0) return x;
+      usate.add(k); cod.add(l[k].cod); c = true; return { ...x, conto: cc };
+    });
+    if (c) mod.push({ ...r, righe });
+  }
+  // quota della carta nei saldi al 1° gennaio (serve il bilancio di verifica)
+  const ini = r2((BLU.ape?.saldi || []).filter(x => RE_CARTE.test(BLU.bil?.[x.cod]?.d || "")).reduce((a, x) => a + x.ini, 0)), ap = sulVecchio.find(r => r.fonte === "blustring" && r.causale === "AP" && r.numBlustring == null);
+  if (ap && Math.abs(ini) >= 0.01) {
+    const v = ap.righe.find(x => x.conto === CARTA_VECCHIO), n = r2(v.dare - v.avere - ini);
+    if (!ap.righe.some(x => x.conto === cc)) { mod.push({ ...ap, righe: ap.righe.flatMap(x => x !== v ? [x] : [riga(cc, ini > 0 ? ini : 0, ini < 0 ? -ini : 0), ...(Math.abs(n) >= 0.01 ? [riga(CARTA_VECCHIO, n > 0 ? n : 0, n < 0 ? -n : 0)] : [])]) }); saldo = ini; }
+  }
+  return { n: mod.length, mod, saldo, senzaBil: !BLU.ape, cod: [...cod] };
+}
+function renderCarta() {
+  const box = $("#carta-avviso"); if (!box) return;
+  const d = BLU.ric ? null : cartaDaSpostare(); box.hidden = !d?.n; if (!d?.n) return;
+  box.innerHTML = d.servonoFile ? `Le spese con carta importate da Blustring sono in ${CARTA_VECCHIO} (debiti diversi), le nuove vanno in ${esc(contoCarta())}. Per unirle apri «Ripresa saldi», carica in «Importa la contabilità da Blustring» mastrino giornale, libro giornale e bilancio di verifica e premi «Sposta le carte di credito».`
+    : `${d.n} registrazioni delle carte di credito sono in ${CARTA_VECCHIO} (debiti diversi). <button type="button" class="btn small" data-carta-sposta>Sposta in ${esc(contoCarta())}</button>`;
+}
+async function spostaCarta() {
+  const dico = (t, k) => { log("Carta di credito", t, k); if (BLU.ric) bluMsg(t, k); };
+  if (bloccoCliente(t => dico(t, "err")) || bluInCorso) return;
+  const d = cartaDaSpostare(), cc = contoCarta(); if (!d?.mod.length) return;
+  bluInCorso = true;
+  try {
+    for (const r of d.mod) if (!quadra(r)) throw new Error(`${r.descr}: la scrittura non quadra`);
+    await bluScrivi(d.mod.map(r => ["registrazioni", r]), () => {});
+    const az = aziendaCorrente(), m = { ...(az.mappaBlustring || {}) }; let c = false;
+    for (const k of d.cod || []) if (m[k] === CARTA_VECCHIO) { m[k] = cc; c = true; }
+    if (c) await store.put("aziende", { ...az, mappaBlustring: m });
+    dico(`${d.mod.length} registrazioni spostate da ${CARTA_VECCHIO} a ${cc}`, "ok");
+  } catch (e) { dico(`Spostamento interrotto: ${e.message || e}. Puoi ripeterlo`, "err"); }
+  finally { bluInCorso = false; renderCarta(); renderBlu(); }
+}
 async function gestisciBanca(files) {
   if (bloccoCliente(t => log("Estratto conto", t, "err"))) return;
   const az = aziendaCorrente(); if (!az) return log("Banca", "Crea prima l'azienda", "err");
@@ -2717,6 +2843,13 @@ async function gestisciBanca(files) {
       if (/\.pdf$/i.test(f.name)) {
         const { pdf, text } = await testoPdf(f);
         if (text.replace(/\s/g, "").length > 80) {
+          const pagC = await righePdf(pdf), carta = cartaDaPdf(pagC);
+          if (carta?.ok) { await acquisisciCarta(f, carta); continue; }
+          if (carta || contoBanca === contoCarta()) {
+            if (!S.sample) throw new Error("Estratto della carta non riconosciuto e agente non disponibile");
+            log(f.name, "Estratto della carta: le operazioni non si leggono da sole, passo all'agente", "work");
+            await agenteBanca(f.name, testoImpaginato(pagC), null, contoCarta()); continue;
+          }
           // lettura locale per colonne, senza limiti di lunghezza; l'agente solo se i saldi non quadrano
           const pagine = await righePdf(pdf), ec = estrattoDaPdf(pagine);
           const movimenti = () => ec.movs.map(m => { const causale = causaleDa(m.descr, m.importo); return { ...m, causale, nome: ["80", "90"].includes(causale) ? m.descr : nomeDa(m.descr, m.importo) }; });
@@ -2739,6 +2872,7 @@ async function gestisciBanca(files) {
       }
       if (/\.(xlsx|xls|ods)$/i.test(f.name)) {
         const { movs, csv } = await leggiExcelBanca(f);
+        if (movs.length && contoBanca === contoCarta()) { log(f.name, `${movs.length} operazioni della carta lette dal foglio Excel`, "ok"); await accoda(proposteCarta(segnoCarta(movs), f.name, "banca")); continue; }
         if (movs.length) { log(f.name, `${movs.length} movimenti letti dal foglio Excel`, "ok"); await accoda(proposteMovimenti(movs, contoBanca, "banca", f.name)); continue; }
         if (!csv || !S.sample) throw new Error("Colonne del foglio non riconosciute: servono almeno data e importo (oppure Dare e Avere)");
         log(f.name, "Colonne non riconosciute: passo il foglio all'agente", "work");
@@ -2747,6 +2881,7 @@ async function gestisciBanca(files) {
       const movs = parseCSVBanca(await f.text());
       if (!movs.length) throw new Error("Nessun movimento riconosciuto nel CSV");
       log(f.name, `${movs.length} movimenti letti`, "ok");
+      if (contoBanca === contoCarta()) { await accoda(proposteCarta(segnoCarta(movs), f.name, "banca")); continue; }
       await accoda(proposteMovimenti(movs, contoBanca, "banca", f.name));
     } catch (e) { log(f.name, e?.message || "Lettura non riuscita", "err"); }
   }
@@ -2831,7 +2966,7 @@ Regole: importi in euro con il punto decimale; "paese" è il codice ISO a due le
 }
 async function agenteBanca(name, text, images, contoBanca, ec) {
   const az = aziendaCorrente(), ctx = contestoBanca(text || "");
-  const promptBanca = (text, conImmagini, parte) => `Sei il contabile di uno studio commercialista italiano e tieni la contabilità di ${az.denominazione}${az.forma ? ` (${az.forma})` : ""}. Leggi l'estratto conto bancario ${conImmagini ? "nelle immagini allegate" : "riportato sotto"} ed elenca tutti i movimenti presenti, anche se riguardano più mesi. Escludi saldi iniziali e finali.${parte ? ` Questa è la parte ${parte} dell'estratto: elenca solo i movimenti di queste pagine.` : ""}${conImmagini ? "" : "\nIl testo riproduce le pagine con le colonne allineate come sul documento: un importo sotto la colonna Dare, Uscite o Addebiti è un addebito (negativo), sotto Avere, Entrate o Accrediti è un accredito (positivo); la descrizione di un movimento può continuare nelle righe seguenti."}
+  const promptBanca = (text, conImmagini, parte) => `Sei il contabile di uno studio commercialista italiano e tieni la contabilità di ${az.denominazione}${az.forma ? ` (${az.forma})` : ""}. Leggi l'estratto conto bancario ${conImmagini ? "nelle immagini allegate" : "riportato sotto"} ed elenca tutti i movimenti presenti, anche se riguardano più mesi. Escludi saldi iniziali e finali.${contoBanca === contoCarta() ? " ATTENZIONE: è l'estratto di una CARTA DI CREDITO. Ogni spesa ha importo negativo anche se sul documento è positiva, solo storni e rimborsi sono positivi; escludi i totali e l'addebito mensile sul conto corrente; usa la data dell'operazione; \"nome\" è l'esercente senza città; collega l'esercente al fornitore in anagrafica anche se abbreviato." : ""}${parte ? ` Questa è la parte ${parte} dell'estratto: elenca solo i movimenti di queste pagine.` : ""}${conImmagini ? "" : "\nIl testo riproduce le pagine con le colonne allineate come sul documento: un importo sotto la colonna Dare, Uscite o Addebiti è un addebito (negativo), sotto Avere, Entrate o Accrediti è un accredito (positivo); la descrizione di un movimento può continuare nelle righe seguenti."}
 Per ogni movimento leggi con attenzione TUTTA la descrizione dell'operazione bancaria (causale, ordinante, beneficiario, "a favore di", "per conto di", informazioni per il beneficiario, riferimenti, codici) e stabilisci:
 1. la controparte, cioè la terza persona, l'impresa o l'ente che paga o riceve il denaro (non la banca, salvo per commissioni, interessi e finanziamenti), e il suo ruolo: cliente, fornitore, amministratore, dipendente, collaboratore, socio, ente previdenziale (INPS, INAIL, Cassa Edile, Enasarco, fondi pensione), erario (F24, Agenzia delle Entrate, Agente della riscossione), banca o finanziaria, altro;
 2. i riferimenti citati: numeri e date di fatture, periodi, rate, mensilità;
@@ -2876,6 +3011,7 @@ ${ctx.storia.length ? `Movimenti simili registrati in passato (descrizione → c
     if (Math.abs(diff) >= 0.01) log(name, `Attenzione: con i movimenti letti il saldo iniziale ${num(ec.ini)} € non arriva al saldo finale ${num(ec.fin)} € (differenza ${num(diff)} €): controlla le righe`, "err");
     else log(name, `Movimenti verificati con il saldo iniziale e finale dell'estratto`, "ok");
   }
+  if (contoBanca === contoCarta()) return accoda(proposteCarta(segnoCarta(movs), name, "agente", p => p.anomalie.push("Movimento letto dall'agente: verificalo")));
   await accoda(proposteMovimenti(movs, contoBanca, "agente", name, p => p.anomalie.push("Movimento letto dall'agente: verificalo")));
 }
 async function agenteConti() {
@@ -2943,6 +3079,7 @@ function renderSelettori() {
   ].join("") : `<span class="chip">Nessuna azienda</span>`;
   const sb = $("#sel-banca"), cur = sb.value;
   const banche = contiCassaBanca(az, true);
+  if (az && contoOk(contoCarta()) && !banche.some(b => b[0] === contoCarta())) banche.push([contoCarta(), `${contoCarta()} · Carta di credito`]);
   sb.innerHTML = banche.map(([c, l]) => `<option value="${esc(c)}">${esc(l)}</option>`).join("");
   if (banche.some(b => b[0] === cur)) sb.value = cur;
   const pm = $("#pn-mese");
@@ -2983,6 +3120,7 @@ function renderTab() {
   else if (S.tab === "bil") renderBil(); else if (S.tab === "pdc") renderPdc(); else if (S.tab === "rip") { renderRip(); renderBlu(); } else if (S.tab === "dic") renderDic(); else if (S.tab === "sca") renderSca(); else if (S.tab === "ban") renderBan(); else if (S.tab === "pag") renderPaghe(); else if (S.tab === "f24") renderF24(); else if (S.tab === "cas") renderCassa(); else if (S.tab === "ces") renderCespiti(); else if (S.tab === "chi") renderChiusura();
 }
 function renderAcqKpi() {
+  renderCarta();
   renderIstruzioni();
   const el = $("#acq-kpi"), az = aziendaCorrente();
   if (!az) { el.innerHTML = ""; return; }
@@ -6686,7 +6824,7 @@ $("#btn-bil-xbrl").addEventListener("click", async () => {
    - libro giornale (CSV): tutte le righe con dare e avere, senza numero di registrazione;
    - piano dei conti, bilancio di verifica (conto economico e stato patrimoniale), partitari clienti e fornitori, registro cespiti.
    Il mastrino dà la struttura delle registrazioni, il CSV gli importi in dare che il mastrino non riporta. */
-const BLU_S1 = {"360400":"71.01.51.95","unicre":"19.01.01","31065a":"63.05.90","410110":"47.11.03","250345":"35.01.03","115260":"35.05.51","25061a":"39.05.51","315020":"65.01.05.99","210210":"31.03.15","355300":"75.01.07","250225":"39.05.03","250200":"39.07.01","13050a":"19.03.05","350130":"59.01.05","250330":"35.03.01","250430":"37.01.01","25043c":"37.01.03","250450":"37.01.15","350100":"63.05.13.99","31031a":"61.05.11.99","21002a":"31.03.51","ammcon":"61.05.11.99","250325":"35.03.05","250610":"39.05.51","355200":"75.03.09","36049a":"71.03.03","250410":"37.01.05","310000":"67.01.01.99","310180":"67.01.03.99","31018b":"67.01.09.99","310310":"61.05.01.99","365385":"71.03.17","420350":"53.01.29","115245":"35.01.01","leasin":"65.03.07","330510":"63.03.01.99","viaggi":"63.01.13","365100":"71.03.09","30112a":"55.03.01","325100":"59.01.01","301120":"55.07.51","325110":"59.03.01.99","320030":"57.09.03","310720":"61.01.01.03","105030":"05.03.11","301510":"55.07.03","345110":"59.03.15.99","330500":"63.03.03.99","310730":"61.01.11.99","indume":"55.07.23","301410":"55.07.03","serviz":"63.05.11","115250":"35.01.14","36045a":"71.01.90","320100":"57.09.13.99","visite":"67.03.25","310740":"61.01.11.99","32550a":"57.05.01.99","430100":"53.01.19.99","250320":"35.01.11","365350":"55.07.98","355110":"75.01.01","365300":"71.03.51","man20x":"59.03.15.99","carb20":"59.03.01.99","320210":"57.09.17","250440":"37.01.19","noleg1":"65.05.15","nolegg":"65.03.05.99","sertel":"57.09.07","305420":"57.01.01.99","345200":"57.11.07.99","345100":"57.11.07.99","360445":"59.01.11","altrix":"75.03.51","360430":"71.01.07","330210":"63.01.01.99","230010":"29.01.01","250650":"39.05.51","105080":"05.07.15","ivaspl":"35.01.49","250010":"39.01.07","410010":"47.01.03","301100":"55.01.01","301001":"55.01.01","301610":"55.01.09","320010":"57.09.01.99","320020":"57.09.01.99","10507a":"05.07.07","105070":"05.07.01","325500":"57.05.01.99","365380":"63.01.09.99","365120":"57.09.21","105025":"05.03.09","105040":"05.05.51","105060":"05.07.05","105075":"05.07.09","specos":"03.01.01","105405":"15.05.03","115020":"11.03.01","115110":"15.05.03","115215":"35.07.03","115270":"35.05.01","130500":"19.03.03","180200":"21.01.03","250000":"33.03.01","250315":"35.07.01","260010":"41.07.03","260020":"41.09.09","260030":"41.09.07","260050":"41.05.09","260060":"41.09.05","260070":"41.05.11","280000":"23.01.01.99","280110":"25.01.01.99","280300":"23.01.05.99","280315":"23.01.17.99","115030":"15.01.07","11526a":"35.05.17","banch1":"15.13.01","bancox":"19.01.01","31018a":"67.01.09.92","310190":"67.01.07.01","36513b":"67.03.13","370220":"71.03.01.99","smalti":"63.05.19","25043a":"37.01.99","25061b":"39.13.01","420300":"73.13.09","10507b":"05.07.92","26008d":"41.09.51","26001a":"41.07.03","260080":"41.09.01","fondo3":"41.09.51","115210":"35.07.07","115220":"35.07.05","115230":"35.07.01","31019a":"67.01.07.05","350120":"59.01.05","36048a":"71.01.51.03","360490":"71.03.03","360500":"71.01.05","360510":"63.05.21","210100":"31.03.05","25021a":"37.01.19","25039a":"35.07.19","280100":"25.01.01.09","viagga":"71.03.23.03","105001":"05.01.51","105005":"05.01.07","105010":"05.01.05","105020":"05.03.51","105085":"05.09.51","105090":"15.01.11","105099":"15.05.51","105200":"03.01.07","105205":"03.03.11","105210":"03.05.03","105215":"03.05.01","105220":"03.03.05","105225":"03.05.07","105250":"03.03.01","105410":"07.03.01","105415":"07.03.03","105420":"07.03.05","105430":"07.01.01","105435":"07.01.03","105440":"07.01.05","105550":"07.05.51","105555":"07.01.07","105600":"07.05.09","110001":"09.01.13","110100":"09.01.11","110200":"09.01.01","110300":"09.01.03","mercix":"09.01.03","110400":"09.03.01","110500":"09.01.13","110600":"09.01.15","115010":"11.07.03","115100":"15.05.01","115225":"35.07.13","115235":"35.07.13","11523a":"35.07.23","115246":"35.01.07","115255":"35.01.13","115280":"35.05.01","115410":"15.09.07","115430":"15.09.05","inailx":"15.09.11","115510":"15.03.07","115520":"15.03.09","115530":"15.03.11","115610":"15.07.01","115620":"15.05.51","11562a":"15.05.51","115630":"01.01.03","115640":"01.01.01","120100":"17.03.03","120150":"17.03.01","12015a":"17.03.09","120300":"17.01.01","120310":"17.01.03","120320":"17.01.05","120330":"17.01.07","120340":"17.03.11","130100":"19.01.01","13010a":"19.01.01","13010b":"19.01.01","130110":"19.01.01","Aidexa":"19.01.01","bancax":"19.01.01","banco1":"19.01.01","finomx":"19.01.01","intesa":"19.01.01","poste":"19.01.03","Qonto":"19.01.01","sella":"19.01.01","13050b":"15.05.51","13050c":"19.03.03","180000":"11.01.01","180100":"21.01.01","180300":"21.01.03","180310":"21.01.03","180400":"21.01.05","210010":"31.03.03","210020":"31.03.03","210110":"31.03.05","210220":"31.03.17","210310":"31.01.03","210320":"31.01.01","210410":"39.03.01","210420":"39.03.03","210430":"39.03.05","230020":"29.01.01","230030":"29.01.01","240010":"27.01.01","240100":"27.03.03","240200":"27.05.51","240210":"27.05.51","240400":"27.05.01","250210":"39.07.01","250215":"39.07.01","250220":"39.07.01","250230":"39.05.05","250250":"39.05.05","250260":"33.03.01","250270":"33.03.01","250310":"35.07.05","250340":"35.01.05","250348":"35.01.09","250349":"35.01.09","250390":"35.07.51","250420":"37.01.09","250435":"37.01.15","250620":"39.05.01","260040":"41.03.03","26008a":"41.09.11","260500":"43.09.01","260510":"43.05.07","290000":"33.01.01","290100":"45.01.01","290200":"45.01.03","290300":"45.01.05","280305":"23.01.09.07","280310":"23.01.07.01","280330":"23.01.19","280340":"23.01.15","280350":"23.01.33.07","280360":"23.01.17.07","280400":"23.01.35","301005":"55.01.03","301010":"55.01.05","301110":"55.03.01","301210":"55.01.01","301310":"55.03.01","301710":"55.01.07","305100":"57.01.51.01","305110":"57.01.01.01","305120":"57.09.11.01","305410":"57.01.51.03","305430":"57.09.11.03","310010":"67.01.01.09","310020":"67.01.01.11","310030":"67.01.01.05","310150":"67.03.07.01","310160":"67.03.07.05","310200":"67.01.01.09","310205":"67.01.01.11","310215":"67.01.01.09","310220":"67.01.01.09","310245":"67.03.07.01","310247":"67.03.07.05","310270":"67.01.03.99","310280":"67.01.07.99","310320":"61.05.05.99","conamm":"61.05.11.99","310410":"61.03.01.99","310510":"57.07.03.99","310520":"57.07.01.99","310610":"61.03.15.99","310650":"63.05.07","310670":"63.05.07","310710":"61.01.05","consul":"61.01.03","ricmer":"61.01.09","310800":"61.01.21.99","315010":"65.01.05.01","315030":"65.01.05.01","locazi":"65.01.05.99","315100":"65.05.13","noleg2":"65.09.03.99","315210":"65.01.01.01","315220":"65.01.01.01","315300":"65.05.03","320105":"57.09.13.03","320110":"57.09.15","320115":"57.09.15","320215":"57.09.17","320220":"57.09.23","320225":"57.09.23","325510":"57.03.01","330100":"63.01.01.99","330200":"63.01.01.99","330220":"63.01.01.99","330230":"63.01.01.99","330520":"63.03.01.99","335100":"80.03.31","335115":"80.03.49.99","335120":"80.03.45","335125":"80.03.05.99","335130":"80.03.29","335145":"80.03.25","335150":"80.03.39","335170":"80.03.35","33517a":"80.03.47.99","335198":"80.03.49.01","335199":"80.03.59.03","335200":"80.01.19","335210":"80.01.07","335220":"80.01.27","335230":"80.01.21","340010":"83.09.01","340030":"83.09.01","340100":"69.01.51.99","340120":"69.01.51.99","340500":"69.03.51.99","345300":"57.13.01.13","350150":"67.01.11","ass20x":"59.03.03.01","tas20x":"59.03.13.01","350200":"63.05.13.01","355100":"75.01.13","35511a":"75.03.27.99","360100":"84.01.03","360110":"84.01.01","360200":"84.01.07","360210":"84.01.05","360300":"71.01.04","360410":"63.05.23","360420":"71.01.51.01","360440":"59.01.11","360450":"71.01.13","360480":"71.01.51.01","ndpror":"71.01.01","siaxxx":"71.01.51.01","365110":"63.05.01","365130":"71.03.07.01","36513a":"63.05.21","365140":"63.05.17","domic":"63.05.11","365200":"71.03.11","365210":"63.01.05","365220":"63.01.05","370100":"83.09.01","370210":"71.03.15.01","370230":"79.01.03.01","370400":"71.05.01.01","370410":"71.07.01.07","370500":"71.05.01.03","380100":"51.01.13","380120":"51.01.13","380200":"51.01.11","380300":"51.01.01","380400":"51.01.03","380500":"51.01.19","380600":"51.01.13","390000":"25.03.01","410000":"47.07.01","410100":"47.07.01","410200":"47.11.15","420100":"53.01.01.01","420200":"53.01.07","42020a":"53.01.51.01","42030a":"73.13.51","430000":"53.01.15","430110":"53.09.03.01","430200":"53.03.01.01","430300":"53.09.01.09","430400":"53.03.01.05","440100":"53.01.23.01","440110":"53.01.27","450000":"49.03.03.01","460000":"49.01.13","460010":"49.01.13","460200":"49.01.11","460300":"49.01.01","460400":"49.01.03","rimane":"49.01.03","460500":"49.01.19","460700":"49.01.13","490000":"25.03.03"};
+const BLU_S1 = {"360400":"71.01.51.95","unicre":"19.01.01","31065a":"63.05.90","410110":"47.11.03","250345":"35.01.03","115260":"35.05.51","25061a":"39.05.19","315020":"65.01.05.99","210210":"31.03.15","355300":"75.01.07","250225":"39.05.03","250200":"39.07.01","13050a":"19.03.05","350130":"59.01.05","250330":"35.03.01","250430":"37.01.01","25043c":"37.01.03","250450":"37.01.15","350100":"63.05.13.99","31031a":"61.05.11.99","21002a":"31.03.51","ammcon":"61.05.11.99","250325":"35.03.05","250610":"39.05.51","355200":"75.03.09","36049a":"71.03.03","250410":"37.01.05","310000":"67.01.01.99","310180":"67.01.03.99","31018b":"67.01.09.99","310310":"61.05.01.99","365385":"71.03.17","420350":"53.01.29","115245":"35.01.01","leasin":"65.03.07","330510":"63.03.01.99","viaggi":"63.01.13","365100":"71.03.09","30112a":"55.03.01","325100":"59.01.01","301120":"55.07.51","325110":"59.03.01.99","320030":"57.09.03","310720":"61.01.01.03","105030":"05.03.11","301510":"55.07.03","345110":"59.03.15.99","330500":"63.03.03.99","310730":"61.01.11.99","indume":"55.07.23","301410":"55.07.03","serviz":"63.05.11","115250":"35.01.14","36045a":"71.01.90","320100":"57.09.13.99","visite":"67.03.25","310740":"61.01.11.99","32550a":"57.05.01.99","430100":"53.01.19.99","250320":"35.01.11","365350":"55.07.98","355110":"75.01.01","365300":"71.03.51","man20x":"59.03.15.99","carb20":"59.03.01.99","320210":"57.09.17","250440":"37.01.19","noleg1":"65.05.15","nolegg":"65.03.05.99","sertel":"57.09.07","305420":"57.01.01.99","345200":"57.11.07.99","345100":"57.11.07.99","360445":"59.01.11","altrix":"75.03.51","360430":"71.01.07","330210":"63.01.01.99","230010":"29.01.01","250650":"39.05.51","105080":"05.07.15","ivaspl":"35.01.49","250010":"39.01.07","410010":"47.01.03","301100":"55.01.01","301001":"55.01.01","301610":"55.01.09","320010":"57.09.01.99","320020":"57.09.01.99","10507a":"05.07.07","105070":"05.07.01","325500":"57.05.01.99","365380":"63.01.09.99","365120":"57.09.21","105025":"05.03.09","105040":"05.05.51","105060":"05.07.05","105075":"05.07.09","specos":"03.01.01","105405":"15.05.03","115020":"11.03.01","115110":"15.05.03","115215":"35.07.03","115270":"35.05.01","130500":"19.03.03","180200":"21.01.03","250000":"33.03.01","250315":"35.07.01","260010":"41.07.03","260020":"41.09.09","260030":"41.09.07","260050":"41.05.09","260060":"41.09.05","260070":"41.05.11","280000":"23.01.01.99","280110":"25.01.01.99","280300":"23.01.05.99","280315":"23.01.17.99","115030":"15.01.07","11526a":"35.05.17","banch1":"15.13.01","bancox":"19.01.01","31018a":"67.01.09.92","310190":"67.01.07.01","36513b":"67.03.13","370220":"71.03.01.99","smalti":"63.05.19","25043a":"37.01.99","25061b":"39.13.01","420300":"73.13.09","10507b":"05.07.92","26008d":"41.09.51","26001a":"41.07.03","260080":"41.09.01","fondo3":"41.09.51","115210":"35.07.07","115220":"35.07.05","115230":"35.07.01","31019a":"67.01.07.05","350120":"59.01.05","36048a":"71.01.51.03","360490":"71.03.03","360500":"71.01.05","360510":"63.05.21","210100":"31.03.05","25021a":"37.01.19","25039a":"35.07.19","280100":"25.01.01.09","viagga":"71.03.23.03","105001":"05.01.51","105005":"05.01.07","105010":"05.01.05","105020":"05.03.51","105085":"05.09.51","105090":"15.01.11","105099":"15.05.51","105200":"03.01.07","105205":"03.03.11","105210":"03.05.03","105215":"03.05.01","105220":"03.03.05","105225":"03.05.07","105250":"03.03.01","105410":"07.03.01","105415":"07.03.03","105420":"07.03.05","105430":"07.01.01","105435":"07.01.03","105440":"07.01.05","105550":"07.05.51","105555":"07.01.07","105600":"07.05.09","110001":"09.01.13","110100":"09.01.11","110200":"09.01.01","110300":"09.01.03","mercix":"09.01.03","110400":"09.03.01","110500":"09.01.13","110600":"09.01.15","115010":"11.07.03","115100":"15.05.01","115225":"35.07.13","115235":"35.07.13","11523a":"35.07.23","115246":"35.01.07","115255":"35.01.13","115280":"35.05.01","115410":"15.09.07","115430":"15.09.05","inailx":"15.09.11","115510":"15.03.07","115520":"15.03.09","115530":"15.03.11","115610":"15.07.01","115620":"15.05.51","11562a":"15.05.51","115630":"01.01.03","115640":"01.01.01","120100":"17.03.03","120150":"17.03.01","12015a":"17.03.09","120300":"17.01.01","120310":"17.01.03","120320":"17.01.05","120330":"17.01.07","120340":"17.03.11","130100":"19.01.01","13010a":"19.01.01","13010b":"19.01.01","130110":"19.01.01","Aidexa":"19.01.01","bancax":"19.01.01","banco1":"19.01.01","finomx":"19.01.01","intesa":"19.01.01","poste":"19.01.03","Qonto":"19.01.01","sella":"19.01.01","13050b":"15.05.51","13050c":"19.03.03","180000":"11.01.01","180100":"21.01.01","180300":"21.01.03","180310":"21.01.03","180400":"21.01.05","210010":"31.03.03","210020":"31.03.03","210110":"31.03.05","210220":"31.03.17","210310":"31.01.03","210320":"31.01.01","210410":"39.03.01","210420":"39.03.03","210430":"39.03.05","230020":"29.01.01","230030":"29.01.01","240010":"27.01.01","240100":"27.03.03","240200":"27.05.51","240210":"27.05.51","240400":"27.05.01","250210":"39.07.01","250215":"39.07.01","250220":"39.07.01","250230":"39.05.05","250250":"39.05.05","250260":"33.03.01","250270":"33.03.01","250310":"35.07.05","250340":"35.01.05","250348":"35.01.09","250349":"35.01.09","250390":"35.07.51","250420":"37.01.09","250435":"37.01.15","250620":"39.05.01","260040":"41.03.03","26008a":"41.09.11","260500":"43.09.01","260510":"43.05.07","290000":"33.01.01","290100":"45.01.01","290200":"45.01.03","290300":"45.01.05","280305":"23.01.09.07","280310":"23.01.07.01","280330":"23.01.19","280340":"23.01.15","280350":"23.01.33.07","280360":"23.01.17.07","280400":"23.01.35","301005":"55.01.03","301010":"55.01.05","301110":"55.03.01","301210":"55.01.01","301310":"55.03.01","301710":"55.01.07","305100":"57.01.51.01","305110":"57.01.01.01","305120":"57.09.11.01","305410":"57.01.51.03","305430":"57.09.11.03","310010":"67.01.01.09","310020":"67.01.01.11","310030":"67.01.01.05","310150":"67.03.07.01","310160":"67.03.07.05","310200":"67.01.01.09","310205":"67.01.01.11","310215":"67.01.01.09","310220":"67.01.01.09","310245":"67.03.07.01","310247":"67.03.07.05","310270":"67.01.03.99","310280":"67.01.07.99","310320":"61.05.05.99","conamm":"61.05.11.99","310410":"61.03.01.99","310510":"57.07.03.99","310520":"57.07.01.99","310610":"61.03.15.99","310650":"63.05.07","310670":"63.05.07","310710":"61.01.05","consul":"61.01.03","ricmer":"61.01.09","310800":"61.01.21.99","315010":"65.01.05.01","315030":"65.01.05.01","locazi":"65.01.05.99","315100":"65.05.13","noleg2":"65.09.03.99","315210":"65.01.01.01","315220":"65.01.01.01","315300":"65.05.03","320105":"57.09.13.03","320110":"57.09.15","320115":"57.09.15","320215":"57.09.17","320220":"57.09.23","320225":"57.09.23","325510":"57.03.01","330100":"63.01.01.99","330200":"63.01.01.99","330220":"63.01.01.99","330230":"63.01.01.99","330520":"63.03.01.99","335100":"80.03.31","335115":"80.03.49.99","335120":"80.03.45","335125":"80.03.05.99","335130":"80.03.29","335145":"80.03.25","335150":"80.03.39","335170":"80.03.35","33517a":"80.03.47.99","335198":"80.03.49.01","335199":"80.03.59.03","335200":"80.01.19","335210":"80.01.07","335220":"80.01.27","335230":"80.01.21","340010":"83.09.01","340030":"83.09.01","340100":"69.01.51.99","340120":"69.01.51.99","340500":"69.03.51.99","345300":"57.13.01.13","350150":"67.01.11","ass20x":"59.03.03.01","tas20x":"59.03.13.01","350200":"63.05.13.01","355100":"75.01.13","35511a":"75.03.27.99","360100":"84.01.03","360110":"84.01.01","360200":"84.01.07","360210":"84.01.05","360300":"71.01.04","360410":"63.05.23","360420":"71.01.51.01","360440":"59.01.11","360450":"71.01.13","360480":"71.01.51.01","ndpror":"71.01.01","siaxxx":"71.01.51.01","365110":"63.05.01","365130":"71.03.07.01","36513a":"63.05.21","365140":"63.05.17","domic":"63.05.11","365200":"71.03.11","365210":"63.01.05","365220":"63.01.05","370100":"83.09.01","370210":"71.03.15.01","370230":"79.01.03.01","370400":"71.05.01.01","370410":"71.07.01.07","370500":"71.05.01.03","380100":"51.01.13","380120":"51.01.13","380200":"51.01.11","380300":"51.01.01","380400":"51.01.03","380500":"51.01.19","380600":"51.01.13","390000":"25.03.01","410000":"47.07.01","410100":"47.07.01","410200":"47.11.15","420100":"53.01.01.01","420200":"53.01.07","42020a":"53.01.51.01","42030a":"73.13.51","430000":"53.01.15","430110":"53.09.03.01","430200":"53.03.01.01","430300":"53.09.01.09","430400":"53.03.01.05","440100":"53.01.23.01","440110":"53.01.27","450000":"49.03.03.01","460000":"49.01.13","460010":"49.01.13","460200":"49.01.11","460300":"49.01.01","460400":"49.01.03","rimane":"49.01.03","460500":"49.01.19","460700":"49.01.13","490000":"25.03.03"};
 const BLU_CLI = "115020", BLU_FOR = "250000";   // conti riepilogativi di clienti e fornitori nel bilancio di Blustring
 let BLU = bluVuoto();
 function bluVuoto() { return { file: {}, X: null, C: null, pdc: null, bil: null, part: [], ces: null, mappa: {}, fonteMappa: {}, ric: null, conti: [], ape: null, avvisi: [], anag: { C: null, F: null } }; }
@@ -7184,6 +7322,10 @@ function renderBlu() {
         : `<div><span class="ok">Clienti e fornitori corrispondono a quelli di Blustring</span><span></span></div>`);
     }
   }
+  if (BLU.ric && aziendaCorrente()?.ripresa?.blustring) {
+    const d = cartaDaSpostare();
+    if (d?.mod.length) righe.push(`<div><span>${d.mod.length} registrazioni delle carte di credito sono in ${CARTA_VECCHIO} (debiti diversi) insieme ad altri debiti: si possono spostare in ${esc(contoCarta())}, dove vanno le spese degli estratti delle carte${d.saldo ? `, compreso il saldo al 1° gennaio di ${eur(Math.abs(d.saldo))}` : d.senzaBil ? ". <strong>Carica anche il bilancio di verifica</strong>, altrimenti il saldo al 1° gennaio della carta non si sposta" : ""}</span><span><button class="btn small pri" type="button" data-carta-sposta${bluInCorso || d.senzaBil ? " disabled" : ""}>Sposta le carte di credito</button></span></div>`);
+  }
   const gen = !BLU.X && !!aziendaCorrente()?.ripresa && S.regs.some(eGenerica), nScad = (BLU.scad || []).length;
   if (BLU.part.length || nScad || BLU.C) {
     const y = `${S.anno}-01-01`, nPart = BLU.part.filter(d => d.data && d.data < y).length, nSc = (BLU.scad || []).filter(d => d.data && d.data < y).length;
@@ -7664,7 +7806,7 @@ async function bluElimina(ids) {
   $("#blu-svuota").addEventListener("click", () => { BLU = bluVuoto(); renderBlu(); bluMsg(""); });
   $("#blu-conti-box").addEventListener("toggle", e => { e.currentTarget.dataset.toccato = "1"; });
   $("#blu-agente").addEventListener("click", () => bluAgente().catch(e => bluMsg(`Agente non disponibile: ${e.message || e}`, "err")));
-  $("#blu-riepilogo").addEventListener("click", e => { if (e.target.id === "blu-dettaglia") bluDettaglia(); if (e.target.id === "blu-correggi") bluCorreggi(); });
+  $("#blu-riepilogo").addEventListener("click", e => { if (e.target.id === "blu-dettaglia") bluDettaglia(); if (e.target.id === "blu-correggi") bluCorreggi(); if (e.target.closest("[data-carta-sposta]")) spostaCarta(); });
 $("#blu-importa").addEventListener("click", bluImporta);
   $("#blu-riepilogo").addEventListener("click", e => { if (e.target.closest("#blu-anag-agg")) bluAnagAggiorna(); });
   $("#blu-conti-body").addEventListener("conto", e => { const tr = e.target.closest("tr[data-blu]"); if (!tr) return; BLU.mappa[tr.dataset.blu] = e.detail; BLU.fonteMappa[tr.dataset.blu] = "manuale"; bluSalvaMappa(); renderBlu(); });
@@ -9413,6 +9555,7 @@ $("#coda-body").addEventListener("click", async e => {
 });
 $("#btn-conferma-tutte").addEventListener("click", async () => { $("#btn-conferma-tutte").disabled = true; await registraLista(S.coda.filter(p => !p.nonRilevante && !erroriReg(p.reg).length)); });
 $("#btn-scarta-tutte").addEventListener("click", () => { S.coda = []; S.selCoda.clear(); renderCoda(); });
+$("#carta-avviso").addEventListener("click", e => { if (e.target.closest("[data-carta-sposta]")) spostaCarta(); });
 $("#btn-istr-salva").addEventListener("click", async () => {
   try { localStorage.setItem(ISTR_STUDIO_KEY, $("#istr-studio").value.trim()); } catch {}
   if (aziendaCorrente()) await salvaAzienda({ istruzioniAgente: $("#istr-az").value.trim() });
