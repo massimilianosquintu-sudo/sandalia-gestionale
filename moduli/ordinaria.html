@@ -912,7 +912,7 @@ pre.xml{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:11.5px;back
     <div class="notice" id="rip-fatta" hidden></div>
     <div class="card" id="blu-card">
       <div class="row"><h2>Importa la contabilità da Blustring</h2><span class="spacer"></span><button class="btn small" id="blu-svuota" type="button">Ricomincia</button></div>
-      <p class="note">Carica i file esportati da Blustring: mastrino giornale (XLS) e libro giornale (CSV) sono necessari, perché il mastrino numera le registrazioni e il CSV riporta gli importi in dare. Piano dei conti, bilancio di verifica, partitari, registro cespiti e anagrafiche di clienti e fornitori (CSV) completano l'importazione: saldi al 1° gennaio, abbinamenti di incassi e pagamenti, cespiti, codici fiscali, partite IVA e indirizzi. Le anagrafiche si possono caricare anche dopo, da sole.</p>
+      <p class="note">Carica i file esportati da Blustring: mastrino giornale (XLS) e libro giornale (CSV) sono necessari, perché il mastrino numera le registrazioni e il CSV riporta gli importi in dare. Piano dei conti, bilancio di verifica, partitari, registro cespiti e anagrafiche di clienti e fornitori (CSV) e scadenzario (CSV, per le fatture degli anni precedenti ancora aperte) completano l'importazione: saldi al 1° gennaio, abbinamenti di incassi e pagamenti, cespiti, codici fiscali, partite IVA e indirizzi. Le anagrafiche si possono caricare anche dopo, da sole.</p>
       <div class="drop" id="drop-blu" tabindex="0" role="button" aria-label="Seleziona i file esportati da Blustring">
         <strong>Trascina qui i file esportati da Blustring</strong>
         <span class="hint">Puoi selezionarli tutti insieme: ognuno viene riconosciuto dal contenuto</span>
@@ -7070,6 +7070,11 @@ async function bluCarica(files) {
           BLU.anag[tipo] = an; BLU.file["anag" + tipo] = { nome: f.name, n: an.length };
           letti.push(`${f.name}: anagrafica ${tipo === "C" ? "clienti" : "fornitori"}, ${an.length} nominativi`); continue;
         }
+        const sc = bluLeggiScad(testo, f.name);
+        if (sc) {
+          BLU.scad = (BLU.scad || []).filter(x => x.tipo !== sc.tipo).concat(sc.righe); BLU.file["scad" + sc.tipo] = { nome: f.name, n: sc.righe.length };
+          letti.push(`${f.name}: scadenzario ${sc.tipo === "C" ? "clienti" : "fornitori"}, ${sc.righe.length} documenti`); continue;
+        }
         const c = bluLeggiCsv(testo);
         if (!c) { letti.push(`${f.name}: non è il libro giornale CSV di Blustring`); continue; }
         BLU.C = c; BLU.file.csv = { nome: f.name, n: c.length }; letti.push(`${f.name}: libro giornale, ${c.length} righe`); continue;
@@ -7158,6 +7163,13 @@ function renderBlu() {
   if (ape) righe.push(`<div><span>Saldi patrimoniali al 1° gennaio ricavati dal bilancio al ${itDate(ape.al)}</span><span class="mono">${ape.saldi.length} conti · ${Math.abs(ape.diff) < 0.01 ? `<span class="ok">in quadratura</span>` : `<span class="err">differenza ${num(ape.diff)}</span>`}</span></div>`);
   else if (R) righe.push(`<div><span>Saldi al 1° gennaio</span><span class="mono">carica il bilancio di verifica (stato patrimoniale) per riprenderli</span></div>`);
   if (BLU.part.length) righe.push(`<div><span>Partite di clienti e fornitori con incassi e pagamenti da abbinare</span><span class="mono">${BLU.part.length} documenti</span></div>`);
+  const gen = !BLU.X && !!aziendaCorrente()?.ripresa && S.regs.some(eGenerica), nScad = (BLU.scad || []).length;
+  if (BLU.part.length || nScad || BLU.C) {
+    const y = `${S.anno}-01-01`, nPart = BLU.part.filter(d => d.data && d.data < y).length, nSc = (BLU.scad || []).filter(d => d.data && d.data < y).length;
+    if (nPart || nSc) righe.push(`<div><span>Fatture di anni precedenti ancora aperte</span><span class="mono">${nSc} nello scadenzario · ${nPart} nei partitari</span></div>`);
+    else if (BLU.part.length || nScad) righe.push(`<div><span><span class="pill media">da verificare</span> I partitari contengono solo documenti del ${S.anno}. Per riprendere le fatture degli anni precedenti ancora aperte carica anche lo scadenzario (CSV) di Blustring, fornitori e clienti; altrimenti restano in un'unica partita «Clienti diversi» o «Fornitori diversi»</span><span></span></div>`);
+    if (gen) righe.push(`<div><span>La contabilità è già importata: puoi dividere la partita unica al 1° gennaio nelle singole fatture degli anni precedenti, senza ripetere l'importazione. Le registrazioni già fatte restano. Carica insieme lo scadenzario (CSV) e il libro giornale (CSV).</span><span><button class="btn small pri" type="button" id="blu-dettaglia"${bluInCorso || !BLU.C ? " disabled" : ""}>Dettaglia le partite degli anni precedenti</button></span></div>`);
+  }
   if (BLU.ces) righe.push(`<div><span>Cespiti da riportare nel registro</span><span class="mono">${BLU.ces.length}</span></div>`);
   if (BLU.anag.C || BLU.anag.F) {
     const conId = l => (l || []).filter(r => r.piva || r.cf).length;
@@ -7165,7 +7177,7 @@ function renderBlu() {
     if (!BLU.X && !BLU.C) righe.push(`<div><span>${aziendaCorrente()?.ripresa?.blustring ? "La contabilità è già importata: puoi completare le anagrafiche senza ripetere l'importazione." : "Puoi importare solo le anagrafiche, senza le registrazioni."}</span><span><button class="btn small pri" type="button" id="blu-anag-agg"${bluInCorso ? " disabled" : ""}>Aggiorna le anagrafiche</button></span></div>`);
   }
   const err = bluErrori();
-  if (R || BLU.X || BLU.C) righe.push(err.length ? `<div><span class="err">Da sistemare: ${esc(err.join("; "))}</span><span></span></div>` : `<div><span class="ok">Pronto per l'importazione</span><span></span></div>`);
+  if (R || BLU.X || (BLU.C && !gen)) righe.push(err.length ? `<div><span class="err">Da sistemare: ${esc(err.join("; "))}</span><span></span></div>` : `<div><span class="ok">Pronto per l'importazione</span><span></span></div>`);
   $("#blu-riepilogo").innerHTML = righe.join("");
   if (ce && ce.diff.length) $("#blu-riepilogo").insertAdjacentHTML("beforeend", `<div><span>Conti diversi: ${ce.diff.slice(0, 8).map(d => `${esc(d.c)} ${esc(d.d)} (Blustring ${num(d.blu)}, importato ${num(d.imp)})`).join("; ")}</span><span></span></div>`);
   $("#blu-importa").disabled = !!err.length || bluInCorso;
@@ -7220,6 +7232,160 @@ function bluCausale(R, cli, desc) {
   if (c && c.avere > 0 && !f) return "INC";
   if (f && f.dare > 0 && !c) return "PAG";
   return "GEN";
+}
+/* Partite degli anni precedenti: la partita unica «Clienti/Fornitori diversi» al 1° gennaio si divide nelle singole fatture.
+   Fonti: i partitari di Blustring (residuo alla data dei saldi), lo scadenzario (residuo attuale, a cui si sommano i pagamenti
+   dell'anno) e le righe del libro giornale CSV che citano una fattura di un anno precedente: nei partitari Blustring non riporta
+   le fatture dei fornitori degli anni precedenti ancora aperte, nel mastrino la descrizione del pagamento non cita la fattura. Il totale dei saldi non cambia: ciò che non si riesce a dettagliare resta nella partita unica.
+   trova(cod, tipo, nome) restituisce l'anagrafica. Le registrazioni ricevute non si modificano: si restituiscono le copie */
+const eGenerica = r => r.partita && r.causale === "AP" && r.fonte !== "profis" && (r.generica || /saldo non dettagliato/.test(r.descr || ""));
+const RE_CITA_DOC = /.*\bn\.?\s*(\S.*?)\s+del\s+(\d{2}\/\d{2}\/\d{4})/i;
+function bluCitazioni(csv) {
+  const out = [];
+  for (const r of csv || []) {
+    if (!r.cod || !r.data || !(r.dare || r.avere)) continue;
+    const m = String(r.desc || "").match(RE_CITA_DOC); if (m) out.push({ cod: r.cod, nome: r.dconto, data: r.data, numero: m[1], dDoc: bluSerial(m[2]), dare: r.dare || 0, avere: r.avere || 0 });
+  }
+  return out;
+}
+/* scadenzario CSV di Blustring: Scadenza; Soggetto; Documento; Modalita; Conto; Importo */
+function bluLeggiScad(testo, nomeFile) {
+  const L = bluEnt(testo).split(/\r?\n/), H = (L[0] || "").split(";").map(x => x.trim().toLowerCase());
+  const iN = H.indexOf("soggetto"), iD = H.indexOf("documento"), iI = H.indexOf("importo"), iS = H.indexOf("scadenza"); if (iN < 0 || iD < 0 || iI < 0) return null;
+  const out = [];
+  for (const l of L.slice(1)) {
+    const v = l.split(";"), m = String(v[iD] || "").match(/\bn(?![a-z])[^\sa-z0-9]{0,2}\s*(.+?)\s+del\s+(\d{1,2}\/\d{1,2}\/\d{4})/i), imp = bluNum(v[iI]); if (!m || !imp) continue;
+    out.push({ nome: String(v[iN]).trim().replace(/\s+amp\s+/g, " & "), numero: m[1].trim(), data: bluSerial(m[2]), scadenza: iS >= 0 ? bluSerial(v[iS]) : "", imp: /nota/i.test(v[iD]) ? -Math.abs(imp) : imp });
+  }
+  const conta = t => { const n = new Set(S.anag.filter(a => a.tipo === t).map(a => bluNc(a.denominazione))); return out.filter(x => n.has(bluNc(x.nome))).length; };
+  const tipo = /fornit|pagament/i.test(nomeFile) ? "F" : /client|incass/i.test(nomeFile) ? "C" : conta("C") > conta("F") ? "C" : "F";
+  return { tipo, righe: out.map(x => ({ ...x, tipo })) };
+}
+function dettagliaPartite(regs, fonti, trova) {
+  const part = fonti.part || [], scad = fonti.scad || [], cit = bluCitazioni(fonti.csv);
+  const mod = new Map(), nuove = [], elimina = new Set(), esito = { C: null, F: null };
+  const viva = r => { if (!mod.has(r.id)) mod.set(r.id, copia(r)); return mod.get(r.id); };
+  const righeAp = (t, tot, anagId) => {
+    const abs = Math.abs(tot), d = (t === "C") === (tot > 0), a = riga(t === "C" ? K.clienti : K.fornitori, d ? abs : 0, d ? 0 : abs, { anagId });
+    const p = riga(t === "C" ? RIP_CONTI.partC : RIP_CONTI.partF, a.avere, a.dare); return t === "C" ? [a, p] : [p, a];
+  };
+  for (const t of ["C", "F"]) {
+    const g0 = regs.find(r => eGenerica(r) && r.partita.tipo === t); if (!g0) continue;
+    const gen = viva(g0), al = gen.dataReg, ape = al.endsWith("-01-01"), prima = d => ape ? d < al : d <= al;
+    const kDoc = (an, n, d) => `${an}|${bluNc(n)}|${d}`, docs = new Map();
+    for (const r of regs) if (r.dettaglioDi === gen.id) docs.set(kDoc(r.anagId, r.numDoc, r.dataDoc), { reg: r, anagId: r.anagId, nome: r.anagNome, numero: r.numDoc, data: r.dataDoc, era: r.partita.totale, ini: r.partita.totale, link: [] });
+    const esistenti = new Set(regs.filter(r => r.partita && r.partita.tipo === t && r.id !== gen.id && !r.dettaglioDi).map(r => kDoc(r.anagId, r.numDoc, r.dataDoc)));
+    for (const d of part) {
+      if (d.tipo !== t || !d.data || !prima(d.data)) continue;
+      const pag = r2(d.pag.filter(p => !p.data || prima(p.data)).reduce((a, p) => a + p.imp, 0)), res = r2(Math.abs(d.tot) - (d.nc ? Math.abs(pag) : pag)), ini = d.nc ? -res : res;
+      const an = trova(d.cod, t, d.nome, Math.abs(ini) >= 0.01); if (!an) continue;
+      const k = kDoc(an.id, d.numero, d.data); if (esistenti.has(k)) continue;
+      const x = docs.get(k);
+      if (x) { x.ini = ini; x.part = true; } else if (Math.abs(ini) >= 0.01) docs.set(k, { anagId: an.id, nome: an.denominazione, numero: d.numero, data: d.data, era: 0, ini, part: true, link: [] });
+    }
+    // incassi e pagamenti finiti sulla partita unica: le righe del libro giornale CSV con stessa data e stesso nominativo dicono quale fattura chiudono
+    const cita = new Map(), giaUsati = new Set();
+    for (const c of cit) {
+      if (!prima(c.dDoc)) continue;
+      const an = trova(c.cod, t, c.nome, false); if (!an) continue;
+      const imp0 = r2(t === "C" ? c.avere - c.dare : c.dare - c.avere), gx = docs.get(kDoc(an.id, c.numero, c.dDoc));
+      // comando ripetuto: la riga è già stata abbinata alla sua fattura
+      if (gx?.reg) { const p = regs.find(r => r.dataReg === c.data && !giaUsati.has(`${r.id}|${gx.reg.id}`) && (r.abbinamenti || []).some(b => b.regId === gx.reg.id && Math.abs(b.importo - imp0) < 0.01)); if (p) { giaUsati.add(`${p.id}|${gx.reg.id}`); continue; } }
+      const k = `${an.id}|${c.data}`; if (!cita.has(k)) cita.set(k, []); cita.get(k).push({ ...c, an, imp: r2(t === "C" ? c.avere - c.dare : c.dare - c.avere) });
+    }
+    for (const r of regs) {
+      const suGen = (r.abbinamenti || []).filter(a => a.regId === gen.id); if (r.id === gen.id || !suGen.length) continue;
+      let resta = r2(suGen.reduce((a, x) => a + x.importo, 0)); const ids = [...new Set((r.righe || []).map(x => x.anagId).filter(Boolean))], usa = [];
+      const lista = ids.flatMap(id => cita.get(`${id}|${r.dataReg}`) || []).filter(c => !c.usata), es = lista.find(c => Math.abs(c.imp - resta) < 0.01);
+      if (es) usa.push(es); else { let q = resta; for (const c of lista) if (c.imp * resta > 0 && Math.abs(c.imp) <= Math.abs(q) + 0.005) { usa.push(c); q = r2(q - c.imp); } }
+      const m = !usa.length && r.anagId ? String(r.descr || "").match(RE_CITA_DOC) : null;
+      if (m && prima(bluSerial(m[2]))) usa.push({ an: { id: r.anagId, denominazione: r.anagNome }, numero: m[1], dDoc: bluSerial(m[2]), imp: resta });
+      for (const c of usa) {
+        const k = kDoc(c.an.id, c.numero, c.dDoc); c.usata = true; if (esistenti.has(k)) continue;
+        let x = docs.get(k); if (!x) { x = { anagId: c.an.id, nome: c.an.denominazione, numero: c.numero, data: c.dDoc, era: 0, ini: 0, link: [] }; docs.set(k, x); }
+        if (!x.part) x.ini = r2(x.ini + c.imp);
+        x.link.push([r, c.imp]);
+      }
+    }
+    // scadenzario: residuo attuale più quanto pagato nell'anno secondo Blustring
+    const perScad = new Map();
+    for (const c of scad) {
+      if (c.tipo !== t || !c.data || !prima(c.data)) continue;
+      const an = trova("", t, c.nome, true); if (!an) continue;
+      const k = kDoc(an.id, c.numero, c.data); if (esistenti.has(k)) continue;
+      const y = perScad.get(k); if (y) y.imp = r2(y.imp + c.imp); else perScad.set(k, { ...c, an });
+    }
+    for (const [k, c] of perScad) {
+      let x = docs.get(k); if (x?.part) continue;
+      if (!x) { x = { anagId: c.an.id, nome: c.an.denominazione, numero: c.numero, data: c.data, era: 0, ini: 0, link: [] }; docs.set(k, x); }
+      const gia = x.reg ? regs.filter(r => r.fonte === "blustring").reduce((a, r) => a + (r.abbinamenti || []).filter(b => b.regId === x.reg.id).reduce((u, b) => u + b.importo, 0), 0) : 0;
+      x.ini = r2(c.imp + gia + x.link.reduce((a, [, v]) => a + v, 0)); x.scadenza = c.scadenza;
+    }
+    let spostato = 0, n = 0, nLink = 0, aperto = 0;
+    for (const x of docs.values()) {
+      if (Math.abs(x.ini) < 0.01 && !x.reg) continue;
+      let r;
+      if (x.reg) { if (Math.abs(x.ini) < 0.01) x.ini = x.era; r = viva(x.reg); if (x.scadenza) r.partita.scadenza = x.scadenza; r.partita.totale = x.ini; r.righe = righeAp(t, x.ini, x.anagId); }
+      else {
+        const { id, abbinamenti, generica, note, ...b } = gen;
+        r = { ...copia(b), id: uid(), abbinamenti: [], numDoc: x.numero, dataDoc: x.data, descr: `Partita aperta al ${itDate(al)} · fatt. ${x.numero} del ${itDate(x.data)}`, anagId: x.anagId, anagNome: x.nome,
+          righe: righeAp(t, x.ini, x.anagId), partita: { tipo: t, totale: x.ini, ritenuta: 0, scadenza: x.scadenza || "" }, chiave: `${gen.chiave}|${x.anagId}|${bluNc(x.numero)}|${x.data}`, dettaglioDi: gen.id };
+        nuove.push(r); n++;
+      }
+      spostato = r2(spostato + x.ini - x.era); x.r = r;
+      for (const [p, imp] of x.link) { const q = viva(p), g = q.abbinamenti.find(a => a.regId === gen.id); if (g) g.importo = r2(g.importo - imp); q.abbinamenti = q.abbinamenti.filter(a => a !== g || Math.abs(g.importo) >= 0.01).concat({ regId: r.id, importo: imp }); nLink++; }
+    }
+    // incassi e pagamenti registrati come acconto: si abbinano alla fattura citata nella descrizione o, se è una sola, a quella dello stesso importo
+    const ora = r => mod.get(r.id) || r, abb = new Map();
+    for (const r of regs) for (const a of ora(r).abbinamenti || []) abb.set(a.regId, (abb.get(a.regId) || 0) + a.importo);
+    const res = x => r2(x.ini - (abb.get(x.r.id) || 0)), vivi = [...docs.values()].filter(x => x.r);
+    let nAcc = 0;
+    for (const r0 of regs) {
+      const r = ora(r0); if (!["INC", "PAG"].includes(r.causale) || r.partita || !r.anagId || (r.abbinamenti || []).length) continue;
+      const imp = r2((r.righe || []).filter(x => x.anagId === r.anagId).reduce((a, x) => a + (t === "C" ? x.avere - x.dare : x.dare - x.avere), 0));
+      const suoi = vivi.filter(x => x.anagId === r.anagId && res(x) > 0.005); if (imp < 0.01 || !suoi.length) continue;
+      const cit = suoi.filter(x => docCitato(x.numero, `${r.mov?.descr || ""} ${r.descr || ""}`, [])), ug = suoi.filter(x => Math.abs(res(x) - imp) < 0.01);
+      const scelti = cit.length ? cit : ug.length === 1 ? ug : []; if (!scelti.length) continue;
+      const q = viva(r0); let resta = imp;
+      for (const x of scelti) { const v = r2(Math.min(resta, res(x))); if (v < 0.01) continue; q.abbinamenti = (q.abbinamenti || []).concat({ regId: x.r.id, importo: v }); abb.set(x.r.id, (abb.get(x.r.id) || 0) + v); resta = r2(resta - v); }
+      nAcc++;
+    }
+    const vecchio = gen.partita.totale, tot = r2(vecchio - spostato);
+    for (const x of vivi) aperto = r2(aperto + res(x));
+    if (Math.abs(tot) < 0.01) {
+      for (const r of regs) if ((ora(r).abbinamenti || []).some(a => a.regId === gen.id)) { const q = viva(r); q.abbinamenti = q.abbinamenti.filter(a => a.regId !== gen.id); }
+      elimina.add(gen.id);
+    } else { gen.partita.totale = tot; gen.righe = righeAp(t, tot, gen.anagId); }
+    esito[t] = { n, nLink, nAcc, totale: vecchio, resto: Math.abs(tot) < 0.01 ? 0 : tot, aperte: vivi.filter(x => Math.abs(res(x)) >= 0.01).length, aperto };
+  }
+  const cambiate = [...mod.values()].filter(r => !elimina.has(r.id) && JSON.stringify(r) !== JSON.stringify(regs.find(x => x.id === r.id)));
+  return { nuove, cambiate, elimina, esito };
+}
+function testoDettaglio(e) {
+  return [["C", "clienti"], ["F", "fornitori"]].filter(([t]) => e[t]).map(([t, nome]) => `${nome}: ${e[t].n} fatture di anni precedenti dettagliate, ${e[t].aperte} ancora aperte per ${eur(e[t].aperto)}${e[t].nAcc ? `, ${e[t].nAcc} acconti già registrati abbinati` : ""}${e[t].resto ? `; ${eur(e[t].resto)} restano nella partita unica` : ""}`).join(" · ");
+}
+/* a contabilità già importata: dai soli partitari, senza ripetere l'importazione */
+async function bluDettaglia() {
+  if (bloccoCliente(t => bluMsg(t, "err")) || bluInCorso) return;
+  bluInCorso = true; renderBlu(); bluMsg("Dettaglio delle partite degli anni precedenti…", "work");
+  try {
+    const adesso = new Date().toISOString(), nuoviAn = new Map();
+    const trova = (cod, tipo, nome, crea) => {
+      const cu = String(cod || "").toUpperCase(), k = `${tipo}|${cu || nome}`;
+      const a = nuoviAn.get(k) || (cu && S.anag.find(x => x.tipo === tipo && String(x.codBlustring || "").toUpperCase() === cu)) || trovaAnag(tipo, { nome });
+      if (a || !crea) return a || null;
+      const n = { id: uid(), aziendaId: S.aziendaId, tipo, denominazione: nome || cod, piva: "", cf: "", conto: "", codBlustring: cod || "", creato: adesso, fonte: "blustring" };
+      nuoviAn.set(k, n); return n;
+    };
+    const d = dettagliaPartite(S.regs, { part: BLU.part, scad: BLU.scad, csv: BLU.C }, trova), out = [...nuoviAn.values()].map(a => ["anagrafiche", a]).concat(d.nuove.concat(d.cambiate).map(r => ["registrazioni", r]));
+    if (!d.nuove.length && !d.cambiate.length) { bluMsg("Nei file caricati non ci sono altre fatture di anni precedenti da dettagliare", "err"); return; }
+    for (const r of d.nuove.concat(d.cambiate.filter(eGenerica))) { const e = erroriReg(r); if (e.length) throw new Error(`${r.descr}: ${e[0]}`); }
+    await bluScrivi(out, (i, n) => bluMsg(`Salvataggio… ${i} di ${n}`, "work"));
+    if (d.elimina.size) await bluElimina(d.elimina);
+    BLU = bluVuoto();
+    const t = testoDettaglio(d.esito); log("Partite degli anni precedenti", t, "ok"); bluMsg(`Fatto. ${t}`, "ok");
+  } catch (e) { bluMsg(`Dettaglio non riuscito: ${e.message || e}`, "err"); }
+  finally { bluInCorso = false; renderBlu(); }
 }
 async function bluImporta() {
   if (bloccoCliente(t => bluMsg(t, "err"))) return;
@@ -7352,7 +7518,16 @@ async function bluImporta() {
       }
     }
     /* 6. scrittura */
-    const tutte = regsApe.concat(regs);
+    const det = dettagliaPartite(regsApe.concat(regs), { part: BLU.part, scad: BLU.scad, csv: BLU.C }, (() => {
+      const perCod = new Map([...anag].map(([c, a]) => [`${a.tipo}|${c.toUpperCase()}`, a])), perNome = new Map([...anag.values()].map(a => [`${a.tipo}|${bluNc(a.denominazione)}`, a]));
+      return (cod, tipo, nome, crea) => {
+        const k = `${tipo}|${bluNc(nome || "")}`, a = (cod && perCod.get(`${tipo}|${String(cod).toUpperCase()}`)) || perNome.get(k); if (a || !crea) return a || null;
+        const e = trovaAnag(tipo, { nome }), n = e || { id: uid(), aziendaId: S.aziendaId, tipo, denominazione: nome, piva: "", cf: "", conto: "", codBlustring: cod || "", creato: adesso, fonte: "blustring" };
+        perNome.set(k, n); if (!e) out.push(["anagrafiche", n]); return n;
+      };
+    })());
+    const detMod = new Map(det.cambiate.map(r => [r.id, r]));
+    const tutte = regsApe.concat(det.nuove, regs).filter(r => !det.elimina.has(r.id)).map(r => detMod.get(r.id) || r);
     for (const r of tutte) { const e = erroriReg(r).filter(x => !/Cliente o fornitore da indicare/.test(x)); if (e.length) throw new Error(`${r.descr}: ${e[0]}`); }
     for (const r of tutte) out.push(["registrazioni", r]);
     msg(`Salvataggio di ${out.length} documenti…`);
@@ -7361,6 +7536,7 @@ async function bluImporta() {
       ripresa: { id: rid, tipo: "corso", data: BLU.ric.ultima, credIva: 0, file: "Blustring", nReg: tutte.length, anno, creato: adesso, blustring: true } };
     await store.put("aziende", azNuova);
     bluSalvaMappa();
+    if (det.nuove.length) log("Partite degli anni precedenti", testoDettaglio(det.esito), "ok");
     log("Importazione Blustring", `${regs.length} registrazioni, ${anag.size} clienti e fornitori, ${nAbb} abbinamenti${nCes ? `, ${nCes} cespiti` : ""}`, "ok");
     const fine = BLU.ric.ultima, ricFatta = BLU.ric; BLU = bluVuoto(); renderBlu();
     msg("");
@@ -7388,7 +7564,8 @@ async function bluElimina(ids) {
   $("#blu-svuota").addEventListener("click", () => { BLU = bluVuoto(); renderBlu(); bluMsg(""); });
   $("#blu-conti-box").addEventListener("toggle", e => { e.currentTarget.dataset.toccato = "1"; });
   $("#blu-agente").addEventListener("click", () => bluAgente().catch(e => bluMsg(`Agente non disponibile: ${e.message || e}`, "err")));
-  $("#blu-importa").addEventListener("click", bluImporta);
+  $("#blu-riepilogo").addEventListener("click", e => { if (e.target.id === "blu-dettaglia") bluDettaglia(); });
+$("#blu-importa").addEventListener("click", bluImporta);
   $("#blu-riepilogo").addEventListener("click", e => { if (e.target.closest("#blu-anag-agg")) bluAnagAggiorna(); });
   $("#blu-conti-body").addEventListener("conto", e => { const tr = e.target.closest("tr[data-blu]"); if (!tr) return; BLU.mappa[tr.dataset.blu] = e.detail; BLU.fonteMappa[tr.dataset.blu] = "manuale"; bluSalvaMappa(); renderBlu(); });
   $("#blu-conti-body").addEventListener("change", e => { const tr = e.target.closest("tr[data-blu]"); if (!tr || !e.target.matches("[data-blu-conto]")) return; BLU.mappa[tr.dataset.blu] = e.target.value.trim(); BLU.fonteMappa[tr.dataset.blu] = "manuale"; bluSalvaMappa(); renderBlu(); });
