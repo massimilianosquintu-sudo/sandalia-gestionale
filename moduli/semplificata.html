@@ -1531,10 +1531,16 @@ function simile(a, b) {
   let n = 0; for (const w of B) if (A.has(w)) n++;
   return n / Math.min(A.size, B.length);
 }
+/* stesso nominativo: tutte le parole uguali, comprese sigle corte e numeri ("AUTO-A" non è "FANNI REVISIONI AUTO", "VIA NAPOLI 25"
+   non è "VIA NAPOLI 8/A"); l'ordine delle parole non conta */
+function stessoNome(a, b) {
+  const c = x => String(x || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), k = x => normNome(x).split(" ").filter(Boolean).sort().join(" ");
+  return !!c(a) && (c(a) === c(b) || (!!k(a) && k(a) === k(b)));
+}
 function trovaAnag(tipo, { piva, cf, nome }) {
   const p = soloCifre(piva), f = String(cf || "").toUpperCase();
   return S.anag.find(a => a.tipo === tipo && ((p && soloCifre(a.piva) === p) || (f && String(a.cf || "").toUpperCase() === f)))
-    || (nome ? S.anag.filter(a => a.tipo === tipo).map(a => [a, simile(a.denominazione, nome)]).filter(x => x[1] >= 0.99).sort((a, b) => b[1] - a[1])[0]?.[0] : null) || null;
+    || (nome ? S.anag.find(a => a.tipo === tipo && stessoNome(a.denominazione, nome) && !(p && a.piva && soloCifre(a.piva) !== p)) : null) || null;
 }
 
 /* ---------- partite ---------- */
@@ -3743,7 +3749,7 @@ function righeAnag() {
     const d = perAn.get(a.id) || [], tot = r2(d.reduce((s, r) => s + r.partita.totale, 0)), ab = r2(d.reduce((s, r) => s + abb(r.id), 0));
     return { a, d, tot, ab, res: r2(tot - ab) };
   });
-  if (q) rows = rows.filter(x => [x.a.denominazione, x.a.piva, x.a.cf, x.a.conto, descConto(x.a.conto), x.a.comune, x.a.codBlustring].join(" ").toLowerCase().includes(q));
+  if (q) rows = rows.filter(x => [x.a.denominazione, x.a.piva, x.a.cf, x.a.conto, descConto(x.a.conto), x.a.comune, x.a.codBlustring].join(" ").toLowerCase().includes(q) || (q.replace(/[^a-z0-9]/g, "").length > 2 && String(x.a.denominazione).toLowerCase().replace(/[^a-z0-9]/g, "").includes(q.replace(/[^a-z0-9]/g, ""))));
   if (f === "aperte") rows = rows.filter(x => Math.abs(x.res) >= 0.01);
   if (f === "senza") rows = rows.filter(x => !x.a.conto);
   return rows.sort((x, y) => String(x.a.denominazione).localeCompare(String(y.a.denominazione), "it"));
@@ -7170,6 +7176,14 @@ function renderBlu() {
   if (ape) righe.push(`<div><span>Saldi patrimoniali al 1° gennaio ricavati dal bilancio al ${itDate(ape.al)}</span><span class="mono">${ape.saldi.length} conti · ${Math.abs(ape.diff) < 0.01 ? `<span class="ok">in quadratura</span>` : `<span class="err">differenza ${num(ape.diff)}</span>`}</span></div>`);
   else if (R) righe.push(`<div><span>Saldi al 1° gennaio</span><span class="mono">carica il bilancio di verifica (stato patrimoniale) per riprenderli</span></div>`);
   if (BLU.part.length) righe.push(`<div><span>Partite di clienti e fornitori con incassi e pagamenti da abbinare</span><span class="mono">${BLU.part.length} documenti</span></div>`);
+  if (BLU.X && BLU.C && aziendaCorrente()?.ripresa?.blustring) {
+    if (!BLU.anag.C || !BLU.anag.F) righe.push(`<div><span>Per controllare se l'importazione ha scambiato dei nominativi carica anche le anagrafiche (CSV) di clienti e fornitori</span><span></span></div>`);
+    else {
+      const d = bluScambi(), l = d.corretti.slice().sort((a, b) => b.n - a.n);
+      righe.push(d.mod.length ? `<div><span><span class="pill bassa">nominativi scambiati</span> ${l.length} clienti e fornitori erano stati uniti ad altri con un nome simile: ${l.slice(0, 40).map(x => `<strong>${esc(x.nome)}</strong> (${x.n}) era su ${esc([...x.da].join(", "))}`).join(" · ")}${l.length > 40 ? ` · e altri ${l.length - 40}` : ""}. Importi, conti e abbinamenti non cambiano</span><span><button class="btn small pri" type="button" id="blu-correggi"${bluInCorso ? " disabled" : ""}>Correggi ${d.mod.length} registrazioni</button></span></div>`
+        : `<div><span class="ok">Clienti e fornitori corrispondono a quelli di Blustring</span><span></span></div>`);
+    }
+  }
   const gen = !BLU.X && !!aziendaCorrente()?.ripresa && S.regs.some(eGenerica), nScad = (BLU.scad || []).length;
   if (BLU.part.length || nScad || BLU.C) {
     const y = `${S.anno}-01-01`, nPart = BLU.part.filter(d => d.data && d.data < y).length, nSc = (BLU.scad || []).filter(d => d.data && d.data < y).length;
@@ -7184,7 +7198,7 @@ function renderBlu() {
     if (!BLU.X && !BLU.C) righe.push(`<div><span>${aziendaCorrente()?.ripresa?.blustring ? "La contabilità è già importata: puoi completare le anagrafiche senza ripetere l'importazione." : "Puoi importare solo le anagrafiche, senza le registrazioni."}</span><span><button class="btn small pri" type="button" id="blu-anag-agg"${bluInCorso ? " disabled" : ""}>Aggiorna le anagrafiche</button></span></div>`);
   }
   const err = bluErrori();
-  if (R || BLU.X || (BLU.C && !gen)) righe.push(err.length ? `<div><span class="err">Da sistemare: ${esc(err.join("; "))}</span><span></span></div>` : `<div><span class="ok">Pronto per l'importazione</span><span></span></div>`);
+  if ((R || BLU.X || (BLU.C && !gen)) && !aziendaCorrente()?.ripresa?.blustring) righe.push(err.length ? `<div><span class="err">Da sistemare: ${esc(err.join("; "))}</span><span></span></div>` : `<div><span class="ok">Pronto per l'importazione</span><span></span></div>`);
   $("#blu-riepilogo").innerHTML = righe.join("");
   if (ce && ce.diff.length) $("#blu-riepilogo").insertAdjacentHTML("beforeend", `<div><span>Conti diversi: ${ce.diff.slice(0, 8).map(d => `${esc(d.c)} ${esc(d.d)} (Blustring ${num(d.blu)}, importato ${num(d.imp)})`).join("; ")}</span><span></span></div>`);
   $("#blu-importa").disabled = !!err.length || bluInCorso;
@@ -7384,6 +7398,71 @@ function dettagliaPartite(regs, fonti, trova) {
 }
 function testoDettaglio(e) {
   return [["C", "clienti"], ["F", "fornitori"]].filter(([t]) => e[t]).map(([t, nome]) => `${nome}: ${e[t].n} fatture di anni precedenti dettagliate, ${e[t].aperte} ancora aperte per ${eur(e[t].aperto)}${e[t].nAcc ? `, ${e[t].nAcc} acconti già registrati abbinati` : ""}${e[t].resto ? `; ${eur(e[t].resto)} restano nella partita unica` : ""}`).join(" · ");
+}
+/* nominativi scambiati da importazioni precedenti: ogni riga di cliente o fornitore si confronta con il codice Blustring della
+   stessa registrazione (mastrino giornale) e le partite al 1° gennaio con la fattura citata nel libro giornale o nei partitari */
+function bluScambi() {
+  if (!BLU.ric || !aziendaCorrente()?.ripresa?.blustring) return null;
+  const tipi = bluCliTipo(), adesso = new Date().toISOString(), dati = new Map(), perCod = new Map(), anMod = new Map(), corretti = new Map(), mod = [], sospette = new Set();
+  for (const t of ["C", "F"]) for (const r of BLU.anag[t] || []) dati.set(`${t}|${r.cod.toUpperCase()}`, r);
+  const giusto = (a, t, cod, nome) => {
+    const d = dati.get(`${t}|${cod}`), p = soloCifre(d?.piva || ""), q = soloCifre(a.piva || "");
+    if (stessoNome(a.denominazione, nome) || (d && stessoNome(a.denominazione, d.nome))) return !(p && q && p !== q);
+    return !!((p && p === q) || (d?.cf && String(a.cf || "").toUpperCase() === String(d.cf).toUpperCase()));
+  };
+  const an = (cod0, t, nome) => {
+    const cod = String(cod0).toUpperCase(), k = `${t}|${cod}`; if (perCod.has(k)) return perCod.get(k);
+    const l = S.anag.filter(a => a.tipo === t);
+    let a = l.find(x => String(x.codBlustring || "").toUpperCase() === cod && giusto(x, t, cod, nome)) || l.find(x => (!x.codBlustring || String(x.codBlustring).toUpperCase() === cod) && giusto(x, t, cod, nome));
+    // il codice era finito su un altro nominativo: gli si toglie
+    for (const x of l) if (x !== a && String(x.codBlustring || "").toUpperCase() === cod) { anMod.set(x.id, { ...x, codBlustring: "" }); sospette.add(x.id); }
+    if (!a) { const d = dati.get(k) || {}; a = { id: uid(), aziendaId: S.aziendaId, tipo: t, denominazione: d.nome || nome || cod0, piva: d.piva || "", cf: d.cf || "", paese: d.paese || "", indirizzo: d.indirizzo || "", comune: d.comune || "", cap: d.cap || "", prov: d.prov || "", conto: "", codBlustring: cod0, creato: adesso, fonte: "blustring" }; anMod.set(a.id, a); }
+    else if (!a.codBlustring) { a = { ...a, codBlustring: cod0 }; anMod.set(a.id, a); }
+    perCod.set(k, a); return a;
+  };
+  const nomi = new Map(); for (const R of BLU.ric.regs) for (const x of R.righe) if (tipi.has(x.cod)) nomi.set(x.cod, x.dconto);
+  for (const [cod, nome] of nomi) an(cod, tipi.get(cod), nome);
+  const segna = (vecchio, a) => { sospette.add(vecchio); const v = S.anag.find(x => x.id === vecchio); const k = a.id; if (!corretti.has(k)) corretti.set(k, { nome: a.denominazione, da: new Set(), n: 0 }); const c = corretti.get(k); c.da.add(v?.denominazione || "nominativo mancante"); c.n++; };
+  const perN = new Map(BLU.ric.regs.map(R => [String(R.n), R]));
+  // citazioni: numero e data della fattura → codice, solo se univoco
+  const doc = new Map(), cita = (n, d, cod, t, nome) => { const k = `${t}|${bluNc(n)}|${d}`; const g = doc.get(k); if (!g) doc.set(k, { cod, nome }); else if (String(g.cod).toUpperCase() !== String(cod).toUpperCase()) g.doppio = true; };
+  for (const c of bluCitazioni(BLU.C)) if (tipi.has(c.cod)) cita(c.numero, c.dDoc, c.cod, tipi.get(c.cod), c.nome);
+  for (const d of BLU.part) if (d.cod) cita(d.numero, d.data, d.cod, d.tipo, d.nome);
+  const daVedere = [];
+  for (const r of S.regs) {
+    if (r.dettaglioDi && r.partita) {
+      const g = doc.get(`${r.partita.tipo}|${bluNc(r.numDoc)}|${r.dataDoc}`); if (!g || g.doppio) continue;
+      const a = an(g.cod, r.partita.tipo, g.nome); if (a.id === r.anagId) continue;
+      segna(r.anagId, a); mod.push({ ...copia(r), righe: r.righe.map(x => x.anagId ? { ...x, anagId: a.id } : x), anagId: a.id, anagNome: a.denominazione }); continue;
+    }
+    const R = r.fonte === "blustring" && r.numBlustring != null ? perN.get(String(r.numBlustring)) : null; if (!R || R.data !== r.dataReg && R.righe.length !== r.righe.length) continue;
+    const attese = R.righe.filter(x => tipi.has(x.cod)), usate = new Set(); let cambia = false;
+    const righe = r.righe.map(x => {
+      if (!isPartitario(x.conto)) return x;
+      const i = attese.findIndex((y, j) => !usate.has(j) && Math.abs((y.dare || 0) - x.dare) < 0.005 && Math.abs((y.avere || 0) - x.avere) < 0.005 && (tipi.get(y.cod) === "C") === /^11\./.test(x.conto)); if (i < 0) return x;
+      usate.add(i); const a = an(attese[i].cod, tipi.get(attese[i].cod), attese[i].dconto); if (a.id === x.anagId) return x;
+      segna(x.anagId, a); cambia = true; return { ...x, anagId: a.id };
+    });
+    if (!cambia) continue;
+    const ids = [...new Set(righe.map(x => x.anagId).filter(Boolean))], n = { ...copia(r), righe };
+    if (ids.length === 1) { const a = [...perCod.values()].find(x => x.id === ids[0]); if (a) { n.anagId = a.id; n.anagNome = a.denominazione; if ("anagPiva" in n) n.anagPiva = a.piva || ""; } } else { delete n.anagId; delete n.anagNome; }
+    mod.push(n);
+  }
+  if (mod.length) for (const r of S.regs) if (r.fonte !== "blustring" && r.anagId && sospette.has(r.anagId)) daVedere.push(r);
+  const an2 = [...anMod.values()].filter(a => { const v = S.anag.find(x => x.id === a.id); return v || mod.some(r => r.righe.some(x => x.anagId === a.id)); });
+  return { mod, anag: an2, corretti: [...corretti.values()], daVedere };
+}
+async function bluCorreggi() {
+  if (bloccoCliente(t => bluMsg(t, "err")) || bluInCorso) return;
+  const d = bluScambi(); if (!d?.mod.length) return;
+  bluInCorso = true; renderBlu(); bluMsg("Correzione dei nominativi…", "work");
+  try {
+    await bluScrivi(d.anag.map(a => ["anagrafiche", a]).concat(d.mod.map(r => ["registrazioni", r])), (i, n) => bluMsg(`Salvataggio… ${i} di ${n}`, "work"));
+    BLU = bluVuoto();
+    const ved = d.daVedere.length ? ` Controlla in Prima nota ${d.daVedere.length} registrazioni fatte dopo l'importazione sui nominativi interessati: ${d.daVedere.slice(0, 20).map(r => `${itDate(r.dataReg)} ${r.anagNome || ""} ${num(totali(r).d)}`).join(" · ")}${d.daVedere.length > 20 ? " · …" : ""}` : "";
+    const t = `${d.mod.length} registrazioni corrette, ${d.corretti.length} clienti e fornitori separati.`; log("Nominativi scambiati", t, "ok"); bluMsg(`Fatto. ${t}${ved}`, "ok");
+  } catch (e) { bluMsg(`Correzione interrotta: ${e.message || e}. Puoi ripeterla`, "err"); }
+  finally { bluInCorso = false; renderBlu(); }
 }
 /* a contabilità già importata: dai soli partitari, senza ripetere l'importazione */
 async function bluDettaglia() {
@@ -7585,7 +7664,7 @@ async function bluElimina(ids) {
   $("#blu-svuota").addEventListener("click", () => { BLU = bluVuoto(); renderBlu(); bluMsg(""); });
   $("#blu-conti-box").addEventListener("toggle", e => { e.currentTarget.dataset.toccato = "1"; });
   $("#blu-agente").addEventListener("click", () => bluAgente().catch(e => bluMsg(`Agente non disponibile: ${e.message || e}`, "err")));
-  $("#blu-riepilogo").addEventListener("click", e => { if (e.target.id === "blu-dettaglia") bluDettaglia(); });
+  $("#blu-riepilogo").addEventListener("click", e => { if (e.target.id === "blu-dettaglia") bluDettaglia(); if (e.target.id === "blu-correggi") bluCorreggi(); });
 $("#blu-importa").addEventListener("click", bluImporta);
   $("#blu-riepilogo").addEventListener("click", e => { if (e.target.closest("#blu-anag-agg")) bluAnagAggiorna(); });
   $("#blu-conti-body").addEventListener("conto", e => { const tr = e.target.closest("tr[data-blu]"); if (!tr) return; BLU.mappa[tr.dataset.blu] = e.detail; BLU.fonteMappa[tr.dataset.blu] = "manuale"; bluSalvaMappa(); renderBlu(); });
