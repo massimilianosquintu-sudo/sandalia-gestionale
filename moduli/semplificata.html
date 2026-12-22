@@ -2787,36 +2787,43 @@ async function acquisisciCarta(f, ec) {
   await accoda(proposteCarta(ec.movs, f.name, "banca"));
 }
 /* debito verso le carte importato da Blustring in 39.05.51 (debiti diversi): si porta sul conto delle carte */
+/* conto in cui l'importazione da Blustring ha messo la carta: quello della corrispondenza salvata, altrimenti 39.05.51 */
+function contoCartaPrima() { const m = aziendaCorrente()?.mappaBlustring || {}, k = Object.keys(m).find(c => c.toLowerCase() === "25061a" || (BLU.pdc?.[c] && RE_CARTE.test(BLU.pdc[c].d || "")) || (BLU.bil?.[c] && RE_CARTE.test(BLU.bil[c].d || ""))); return (k && m[k]) || CARTA_VECCHIO; }
 function cartaDaSpostare() {
-  // in 39.05.51 Blustring porta anche altri debiti: le righe della carta si riconoscono dal conto Blustring della stessa registrazione
-  const az = aziendaCorrente(), cc = contoCarta(); if (!az || !contoOk(cc) || !contoOk(CARTA_VECCHIO) || cc === CARTA_VECCHIO) return null;
-  const sulVecchio = S.regs.filter(r => (r.righe || []).some(x => x.conto === CARTA_VECCHIO)), mie = sulVecchio.filter(r => r.fonte !== "blustring" && RE_CARTE.test(`${r.descr || ""} ${r.mov?.descr || ""}`));
-  const daBlu = sulVecchio.filter(r => r.fonte === "blustring" && RE_CARTE.test(r.descr || "")).length, sposta = r => ({ ...r, righe: r.righe.map(x => x.conto === CARTA_VECCHIO ? { ...x, conto: cc } : x) });
-  if (!BLU.ric) return { n: mie.length + daBlu, servonoFile: daBlu > 0, mod: mie.map(sposta) };
-  const perN = new Map(BLU.ric.regs.map(R => [String(R.n), R])), mod = mie.map(sposta), cod = new Set(); let saldo = 0;
-  for (const r of sulVecchio) {
-    const R = r.fonte === "blustring" && r.numBlustring != null ? perN.get(String(r.numBlustring)) : null; if (!R) continue;
-    const l = R.righe.filter(x => RE_CARTE.test(x.dconto || "")), usate = new Set(); if (!l.length) continue;
-    let c = false; const righe = r.righe.map(x => {
-      if (x.conto !== CARTA_VECCHIO) return x;
-      const k = l.findIndex((y, n) => !usate.has(n) && Math.abs((y.dare || 0) - x.dare) < 0.005 && Math.abs((y.avere || 0) - x.avere) < 0.005); if (k < 0) return x;
-      usate.add(k); cod.add(l[k].cod); c = true; return { ...x, conto: cc };
-    });
+  const az = aziendaCorrente(), cc = contoCarta(); if (!az || !contoOk(cc)) return null;
+  const prima = contoCartaPrima(), blu = S.regs.filter(r => r.fonte === "blustring");
+  const mie = prima === cc ? [] : S.regs.filter(r => r.fonte !== "blustring" && RE_CARTE.test(`${r.descr || ""} ${r.mov?.descr || ""}`) && (r.righe || []).some(x => x.conto === prima));
+  const mod = mie.map(r => ({ ...r, righe: r.righe.map(x => x.conto === prima ? { ...x, conto: cc } : x) }));
+  if (!BLU.ric) { const n = prima === cc ? 0 : blu.filter(r => RE_CARTE.test(r.descr || "") && (r.righe || []).some(x => x.conto === prima)).length; return { n: mie.length + n, servonoFile: n > 0, mod, prima }; }
+  // le righe della carta si riconoscono dal conto Blustring della stessa registrazione, qualunque sia il conto in cui si trovano
+  const perN = new Map(BLU.ric.regs.map(R => [String(R.n), R])), cod = new Set(), da = new Map(); let saldo = 0, gia = 0, trovate = 0;
+  for (const r of blu) {
+    const R = r.numBlustring != null ? perN.get(String(r.numBlustring)) : null; if (!R) continue; trovate++;
+    const l = R.righe.map((x, k) => ({ ...x, k })).filter(x => RE_CARTE.test(x.dconto || "")); if (!l.length) continue;
+    const ug = (x, y) => Math.abs((y.dare || 0) - x.dare) < 0.005 && Math.abs((y.avere || 0) - x.avere) < 0.005, righe = r.righe.slice(), usate = new Set(); let c = false;
+    for (const y of l) {
+      let k = r.righe.length === R.righe.length && ug(r.righe[y.k], y) && !isPartitario(r.righe[y.k].conto) ? y.k : -1;
+      if (k < 0) k = r.righe.findIndex((x, n) => !usate.has(n) && !isPartitario(x.conto) && ug(x, y) && (x.conto === prima || x.conto === cc));
+      if (k < 0 || usate.has(k)) continue;
+      usate.add(k); cod.add(y.cod); if (righe[k].conto === cc) { gia++; continue; }
+      da.set(righe[k].conto, (da.get(righe[k].conto) || 0) + 1); righe[k] = { ...righe[k], conto: cc }; c = true;
+    }
     if (c) mod.push({ ...r, righe });
   }
   // quota della carta nei saldi al 1° gennaio (serve il bilancio di verifica)
-  const ini = r2((BLU.ape?.saldi || []).filter(x => RE_CARTE.test(BLU.bil?.[x.cod]?.d || "")).reduce((a, x) => a + x.ini, 0)), ap = sulVecchio.find(r => r.fonte === "blustring" && r.causale === "AP" && r.numBlustring == null);
-  if (ap && Math.abs(ini) >= 0.01) {
-    const v = ap.righe.find(x => x.conto === CARTA_VECCHIO), n = r2(v.dare - v.avere - ini);
-    if (!ap.righe.some(x => x.conto === cc)) { mod.push({ ...ap, righe: ap.righe.flatMap(x => x !== v ? [x] : [riga(cc, ini > 0 ? ini : 0, ini < 0 ? -ini : 0), ...(Math.abs(n) >= 0.01 ? [riga(CARTA_VECCHIO, n > 0 ? n : 0, n < 0 ? -n : 0)] : [])]) }); saldo = ini; }
+  const vec = [...da].sort((a, b) => b[1] - a[1])[0]?.[0] || prima, ini = r2((BLU.ape?.saldi || []).filter(x => RE_CARTE.test(BLU.bil?.[x.cod]?.d || "")).reduce((a, x) => a + x.ini, 0)), ap = blu.find(r => r.causale === "AP" && r.numBlustring == null && !r.partita);
+  const v = ap && vec !== cc ? ap.righe.find(x => x.conto === vec) : null;
+  if (v && Math.abs(ini) >= 0.01 && !ap.righe.some(x => x.conto === cc)) {
+    const n = r2(v.dare - v.avere - ini); saldo = ini;
+    mod.push({ ...ap, righe: ap.righe.flatMap(x => x !== v ? [x] : [riga(cc, ini > 0 ? ini : 0, ini < 0 ? -ini : 0), ...(Math.abs(n) >= 0.01 ? [riga(vec, n > 0 ? n : 0, n < 0 ? -n : 0)] : [])]) });
   }
-  return { n: mod.length, mod, saldo, senzaBil: !BLU.ape, cod: [...cod] };
+  return { n: mod.length, mod, saldo, senzaBil: !BLU.ape, cod: [...cod], prima: vec, gia, trovate };
 }
 function renderCarta() {
   const box = $("#carta-avviso"); if (!box) return;
   const d = BLU.ric ? null : cartaDaSpostare(); box.hidden = !d?.n; if (!d?.n) return;
-  box.innerHTML = d.servonoFile ? `Le spese con carta importate da Blustring sono in ${CARTA_VECCHIO} (debiti diversi), le nuove vanno in ${esc(contoCarta())}. Per unirle apri «Ripresa saldi», carica in «Importa la contabilità da Blustring» mastrino giornale, libro giornale e bilancio di verifica e premi «Sposta le carte di credito».`
-    : `${d.n} registrazioni delle carte di credito sono in ${CARTA_VECCHIO} (debiti diversi). <button type="button" class="btn small" data-carta-sposta>Sposta in ${esc(contoCarta())}</button>`;
+  box.innerHTML = d.servonoFile ? `Le spese con carta importate da Blustring sono in ${esc(d.prima)}, le nuove vanno in ${esc(contoCarta())}. Per unirle apri «Ripresa saldi», carica in «Importa la contabilità da Blustring» mastrino giornale, libro giornale e bilancio di verifica e premi «Sposta le carte di credito».`
+    : `${d.n} registrazioni delle carte di credito sono in ${esc(d.prima)}. <button type="button" class="btn small" data-carta-sposta>Sposta in ${esc(contoCarta())}</button>`;
 }
 async function spostaCarta() {
   const dico = (t, k) => { log("Carta di credito", t, k); if (BLU.ric) bluMsg(t, k); };
@@ -2827,9 +2834,9 @@ async function spostaCarta() {
     for (const r of d.mod) if (!quadra(r)) throw new Error(`${r.descr}: la scrittura non quadra`);
     await bluScrivi(d.mod.map(r => ["registrazioni", r]), () => {});
     const az = aziendaCorrente(), m = { ...(az.mappaBlustring || {}) }; let c = false;
-    for (const k of d.cod || []) if (m[k] === CARTA_VECCHIO) { m[k] = cc; c = true; }
+    for (const k of d.cod || []) if (m[k] !== cc) { m[k] = cc; c = true; }
     if (c) await store.put("aziende", { ...az, mappaBlustring: m });
-    dico(`${d.mod.length} registrazioni spostate da ${CARTA_VECCHIO} a ${cc}`, "ok");
+    dico(`${d.mod.length} registrazioni spostate da ${d.prima} a ${cc}`, "ok");
   } catch (e) { dico(`Spostamento interrotto: ${e.message || e}. Puoi ripeterlo`, "err"); }
   finally { bluInCorso = false; renderCarta(); renderBlu(); }
 }
@@ -7322,9 +7329,13 @@ function renderBlu() {
         : `<div><span class="ok">Clienti e fornitori corrispondono a quelli di Blustring</span><span></span></div>`);
     }
   }
-  if (BLU.ric && aziendaCorrente()?.ripresa?.blustring) {
-    const d = cartaDaSpostare();
-    if (d?.mod.length) righe.push(`<div><span>${d.mod.length} registrazioni delle carte di credito sono in ${CARTA_VECCHIO} (debiti diversi) insieme ad altri debiti: si possono spostare in ${esc(contoCarta())}, dove vanno le spese degli estratti delle carte${d.saldo ? `, compreso il saldo al 1° gennaio di ${eur(Math.abs(d.saldo))}` : d.senzaBil ? ". <strong>Carica anche il bilancio di verifica</strong>, altrimenti il saldo al 1° gennaio della carta non si sposta" : ""}</span><span><button class="btn small pri" type="button" data-carta-sposta${bluInCorso || d.senzaBil ? " disabled" : ""}>Sposta le carte di credito</button></span></div>`);
+  if ((BLU.X || BLU.C) && S.regs.some(r => r.fonte === "blustring")) {
+    const d = BLU.ric ? cartaDaSpostare() : null, cc = esc(contoCarta());
+    const testo = !d ? "Carte di credito: per spostarle servono insieme il mastrino giornale (XLS) e il libro giornale (CSV)"
+      : d.mod.length ? `Carte di credito: ${d.mod.length} registrazioni sono in ${esc(d.prima)} ${esc(descConto(d.prima))}; si possono spostare in ${cc}, dove vanno le spese degli estratti delle carte${d.saldo ? `, compreso il saldo al 1° gennaio di ${eur(Math.abs(d.saldo))}` : ""}${d.senzaBil ? ". <strong>Carica anche il bilancio di verifica (PowerBilancio, stato patrimoniale)</strong> per attivare il pulsante: serve per il saldo al 1° gennaio" : ""}`
+      : d.gia ? `<span class="ok">Carte di credito: già in ${cc} (${d.gia} movimenti)</span>, non c'è nulla da spostare`
+      : !d.trovate ? `Carte di credito: le registrazioni importate non corrispondono a questi file; controlla di aver scelto l'azienda e l'esercizio giusti` : "Carte di credito: nel mastrino non ci sono movimenti di carte";
+    righe.push(`<div><span>${testo}</span><span>${d?.mod.length ? `<button class="btn small pri" type="button" data-carta-sposta${bluInCorso || d.senzaBil ? " disabled" : ""}>Sposta le carte di credito</button>` : ""}</span></div>`);
   }
   const gen = !BLU.X && !!aziendaCorrente()?.ripresa && S.regs.some(eGenerica), nScad = (BLU.scad || []).length;
   if (BLU.part.length || nScad || BLU.C) {
