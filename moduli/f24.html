@@ -161,6 +161,11 @@ footer span{font-family:'Courier Prime',monospace;font-size:10px;color:var(--mut
 /* archivio */
 .modal{position:fixed;inset:0;background:rgba(26,26,46,.55);display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;z-index:50}
 .modal[hidden]{display:none}
+.cl-riga{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-family:'Courier Prime',monospace;font-size:12px;padding:6px 0;border-top:1px solid var(--rule)}
+#inps-codeline:not(:empty){margin-top:12px}
+.cl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px 14px}
+.cl-out{margin-top:16px;padding:14px;background:var(--white);border:1px solid var(--rule);font-family:'Courier Prime',monospace}
+.cl-out b{font-size:22px;letter-spacing:.06em}
 .modal-box{background:var(--cream);width:min(900px,100%);max-height:86vh;display:flex;flex-direction:column;border-top:4px solid var(--gold);box-shadow:0 10px 40px rgba(0,0,0,.3)}
 .modal-hd{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--rule)}
 .modal-hd h2{font-size:20px;font-weight:500}
@@ -297,6 +302,7 @@ footer span{font-family:'Courier Prime',monospace;font-size:10px;color:var(--mut
       <div id="inps-head"></div><div id="inps-rows"></div>
       <button class="add-btn" style="color:var(--s2);border-color:var(--s2)" data-add="inps">+ AGGIUNGI RIGA</button>
       <button class="add-btn" style="color:var(--red);border-color:var(--red);margin-left:8px" data-clear="inps" title="Cancella tutte le righe della sezione">SVUOTA SEZIONE</button>
+      <div id="inps-codeline"></div>
       <div class="row-totals" id="inps-totals"></div>
     </div>
   </div>
@@ -506,6 +512,26 @@ footer span{font-family:'Courier Prime',monospace;font-size:10px;color:var(--mut
     <span>I dati restano salvati solo in questo browser</span>
   </div>
 </footer>
+<div id="cl-modal" class="modal no-print" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-label="Codeline INPS" style="width:min(760px,100%)">
+    <div class="modal-hd"><h2>Codeline INPS artigiani e commercianti</h2><button class="btn" id="cl-close">CHIUDI</button></div>
+    <div class="modal-bd">
+      <div class="cl-grid">
+        <div><label class="field-lbl" for="cl-az">Codice azienda (8 cifre)</label><input id="cl-az" maxlength="14" placeholder="es. 12345678"></div>
+        <div><label class="field-lbl" for="cl-sede">Codice sede INPS</label><input id="cl-sede" maxlength="4" placeholder="es. 7300"></div>
+        <div><label class="field-lbl" for="cl-anno">Anno di riferimento</label><input id="cl-anno" maxlength="4"></div>
+        <div><label class="field-lbl" for="cl-rata">Rata</label><select id="cl-rata"><option value="">— scegliere —</option><option value="1">1 – prima rata fissa (maggio)</option><option value="2">2 – seconda rata fissa (agosto)</option><option value="3">3 – terza rata fissa (novembre)</option><option value="4">4 – quarta rata fissa (febbraio)</option><option value="6">6 – eccedenti il minimale</option><option value="0">0 – importo che copre più rate</option></select></div>
+        <div><label class="field-lbl" for="cl-sog">Soggetto</label><select id="cl-sog"><option value="10">10 – titolare</option></select></div>
+        <div><label class="field-lbl" for="cl-imp">Importo della riga</label><input id="cl-imp" placeholder="0,00"></div>
+        <div><label class="field-lbl" for="cl-em">Anno di emissione (2 cifre)</label><input id="cl-em" maxlength="2"></div>
+        <div><label class="field-lbl" for="cl-prog">Progressivo di emissione</label><select id="cl-prog"><option>1</option><option>2</option><option>3</option><option>9</option></select></div>
+      </div>
+      <div class="cl-out" id="cl-out" aria-live="polite"></div>
+      <p class="print-note" style="margin-top:12px">Calcolo secondo la circolare INPS n. 123/1998. La codeline dipende da sede, anno e importo: se uno di questi cambia va ricalcolata.</p>
+    </div>
+    <div class="modal-ft"><span></span><button class="btn btn-dark" id="cl-ok">INSERISCI NELLA RIGA</button></div>
+  </div>
+</div>
 <div id="arch-modal" class="modal" hidden>
   <div class="modal-box" role="dialog" aria-label="Archivio contribuenti">
     <div class="modal-hd"><h2>Archivio contribuenti</h2><button class="btn" id="arch-close">CHIUDI</button></div>
@@ -742,8 +768,89 @@ function recalc(){
   else if(/^[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$/i.test(cf)){const d=typeof datiDaCF==='function'?datiDaCF(cf):null;ck.textContent=d&&!d.ok?'⚠ carattere di controllo errato':'✓ persona fisica'+(d&&d.comune?' · '+(d.sesso==='F'?'nata':'nato')+' il '+d.data.split('-').reverse().join('/')+' a '+d.comune+(d.prov&&d.prov!=='EE'?' ('+d.prov+')':''):'');ck.style.color=d&&!d.ok?'var(--red)':'var(--green)'}
   else if(/^\d{11}$/.test(cf)){ck.textContent='✓ soggetto diverso da persona fisica';ck.style.color='var(--green)'}
   else {ck.textContent='formato non valido';ck.style.color='var(--red)'}
+  clRender();
   save();
 }
+
+/* ═══════════════ CODELINE INPS (circolare 123/1998) ═══════════════
+   17 cifre: azienda 8, anno emissione 2, progressivo 1, soggetto 2, rata 1, controcodice 2, check digit 1.
+   I due controlli si calcolano sulla riga completa: importo in euro interi (10; zero per la rata 6), anno (4), sede (4), codice INPS. */
+const CL_CAUS=/^(AF|CF|AP|CP|APR|CPR|API|CPI)$/;
+function codelineInps(base14,{imp,anno,sede}){
+  const euro=base14[13]==='6'?0:Math.floor(Math.abs(imp)+1e-6);
+  const t=String(euro).padStart(10,'0')+anno+sede+base14;
+  if(!/^\d{32}$/.test(t))return '';
+  let q=0,r=0;for(let i=0;i<32;i+=8){const n=+t.slice(i,i+8);q+=Math.floor(n/99);r+=n%99}
+  const cc=String((q+r)%99).padStart(2,'0'),u=t+cc;
+  /* pesi da destra: 2, 3, 4 … 35 senza ripartire (verificato su deleghe reali) */
+  let s=0;for(let i=0;i<34;i++)s+=+u[33-i]*(i+2);
+  const m=s%11;return base14+cc+(m<2?0:11-m);
+}
+const clImp=r=>parseAmt(r.deb)||parseAmt(r.cred);
+const clAnno=r=>(String(r.da||'').match(/^\d{2}\/(\d{4})$/)||[])[1]||'';
+function clStato(r){
+  if(!CL_CAUS.test(String(r.caus||'').trim().toUpperCase()))return null;
+  const m=String(r.matr||'').replace(/\s/g,''),anno=clAnno(r),sede=String(r.sede||'').trim();
+  if(!m)return {k:'manca',t:'codeline da calcolare'};
+  if(!/^\d{17}$/.test(m))return {k:'err',t:'il codice INPS deve avere 17 cifre'};
+  if(!/^\d{4}$/.test(sede)||!anno||(m[13]!=='6'&&!clImp(r)))return {k:'inc',t:'per il controllo servono sede, periodo e importo'};
+  return codelineInps(m.slice(0,14),{imp:clImp(r),anno,sede})===m?{k:'ok',t:'codeline corretta'}:{k:'err',t:'codeline non coerente con sede, anno e importo della riga'};
+}
+function clRender(){
+  const box=$('#inps-codeline');if(!box)return;
+  box.innerHTML=state.inps.map((r,i)=>{const s=clStato(r);if(!s)return '';
+    const col=s.k==='ok'?'var(--green)':s.k==='err'?'var(--red)':'var(--muted)';
+    return `<div class="cl-riga"><span>Riga ${i+1} · ${esc(String(r.caus).toUpperCase())}</span><span style="color:${col}">${s.k==='ok'?'✓':s.k==='err'?'⚠':'·'} ${s.t}</span><button class="btn btn-sm" data-cl="${r.id}">${r.matr?'RICALCOLA CODELINE':'CALCOLA CODELINE'}</button></div>`}).join('');
+}
+/* codice azienda e sede già usati per lo stesso contribuente: delega corrente, poi archivio */
+function clNoti(){
+  const cf=state.contrib.cf.trim().toUpperCase(),righe=[...state.inps];
+  try{const c=cf&&archGet()[cf];if(c)Object.values(c.items||{}).sort((a,b)=>String(b.savedAt||'').localeCompare(String(a.savedAt||''))).forEach(it=>righe.push(...((it.data&&it.data.inps)||[])))}catch(e){}
+  const r=righe.find(x=>CL_CAUS.test(String(x.caus||'').toUpperCase())&&/^\d{17}$/.test(String(x.matr||'').replace(/\s/g,'')));
+  return r?{az:String(r.matr).replace(/\s/g,'').slice(0,8),sede:r.sede||''}:{az:'',sede:''};
+}
+let CLR=null;
+function clApri(id){
+  const r=state.inps.find(x=>x.id===id);if(!r)return;CLR=id;
+  const m=String(r.matr||'').replace(/\s/g,''),ok=/^\d{17}$/.test(m),noti=clNoti(),caus=String(r.caus).trim().toUpperCase(),fissi=/^[AC]F$/.test(caus);
+  const sc=String(state.meta.scadenza||''),mese=+sc.slice(5,7)||0,annoSc=+sc.slice(0,4)||0;
+  const rataSc=mese===2||mese===3?'4':mese===5||mese===6?'1':mese===8||mese===9?'2':mese===11||mese===12?'3':'';
+  /* proposta dell'anno: periodo della riga; altrimenti la scadenza (la quarta rata si versa l'anno dopo) */
+  const anno=clAnno(r)||(fissi&&annoSc?String(rataSc==='4'?annoSc-1:annoSc):'');
+  $('#cl-sog').innerHTML=Array.from({length:11},(_,i)=>`<option value="${10+i}">${10+i} – ${i?'collaboratore '+i:'titolare'}</option>`).join('')+'<option value="99">99</option>';
+  $('#cl-az').value=ok?m.slice(0,8):noti.az;$('#cl-sede').value=r.sede||noti.sede;$('#cl-anno').value=anno;
+  $('#cl-em').value=ok?m.slice(8,10):anno.slice(2);$('#cl-em').dataset.man=ok?'1':'';
+  $('#cl-prog').value=ok&&/[1239]/.test(m[10])?m[10]:'1';
+  $('#cl-sog').value=ok?m.slice(11,13):'10';if(!$('#cl-sog').value)$('#cl-sog').value='10';
+  $('#cl-rata').value=ok?m[13]:fissi?rataSc:'6';if($('#cl-rata').selectedIndex<0)$('#cl-rata').value='';
+  $('#cl-imp').value=clImp(r)?fmt(clImp(r)):'';
+  clCalcola();$('#cl-modal').hidden=false;setTimeout(()=>$($('#cl-az').value?'#cl-ok':'#cl-az').focus(),30);
+}
+function clCalcola(){
+  const az=$('#cl-az').value.replace(/\D/g,''),sede=$('#cl-sede').value.trim(),anno=$('#cl-anno').value.trim(),rata=$('#cl-rata').value,imp=Math.abs(parseAmt($('#cl-imp').value)),em=$('#cl-em').value.trim();
+  const M=[];
+  if(az.length!==8)M.push('codice azienda di 8 cifre');if(!/^\d{4}$/.test(sede))M.push('codice sede di 4 cifre');if(!/^(19|20)\d{2}$/.test(anno))M.push('anno di riferimento');
+  if(!rata)M.push('rata');if(!/^\d{2}$/.test(em))M.push('anno di emissione');if(rata&&rata!=='6'&&!imp)M.push('importo');
+  const cod=M.length?'':codelineInps(az+em+$('#cl-prog').value+$('#cl-sog').value+rata,{imp,anno,sede});
+  $('#cl-out').innerHTML=cod?`<span class="field-lbl">Codice INPS da riportare nell’F24</span><b id="cl-cod">${cod}</b>`:`<span style="color:var(--red)">Manca: ${M.join(', ')}.</span>`;
+  $('#cl-ok').disabled=!cod;$('#cl-ok').style.opacity=cod?'':'.45';
+  return cod?{cod,sede,anno,imp}:null;
+}
+function clInserisci(){
+  const r=state.inps.find(x=>x.id===CLR),v=clCalcola();if(!r||!v)return;
+  r.matr=v.cod;r.sede=v.sede;
+  if(clAnno(r)!==v.anno){r.da='01/'+v.anno;r.a='12/'+v.anno}else if(!r.a)r.a='12/'+v.anno;
+  if(v.imp){if(parseAmt(r.cred)&&!parseAmt(r.deb))r.cred=fmt(v.imp);else r.deb=fmt(v.imp)}
+  dirty=true;$('#cl-modal').hidden=true;renderRows('inps');recalc();toast('Codeline inserita nella sezione INPS');
+}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-cl]');if(b)clApri(b.dataset.cl)});
+$('#cl-close').addEventListener('click',()=>{$('#cl-modal').hidden=true});
+$('#cl-ok').addEventListener('click',clInserisci);
+$('#cl-modal').addEventListener('input',e=>{
+  if(e.target.id==='cl-em')e.target.dataset.man='1';
+  if(e.target.id==='cl-anno'&&!$('#cl-em').dataset.man)$('#cl-em').value=e.target.value.trim().slice(2);
+  clCalcola()});
+$('#cl-modal').addEventListener('keydown',e=>{if(e.key==='Escape')$('#cl-modal').hidden=true});
 
 /* ═══════════════ BINDING ═══════════════ */
 function bindStatic(){
@@ -1202,6 +1309,7 @@ function validaDelega(st){
   mods.forEach((m,i)=>{let s=0;SEZ_ALL.forEach(k=>m[k].forEach(r=>s+=cents(r.deb)-cents(r.cred)));if(s<0)E.push('modello '+(i+1)+': saldo finale negativo');tot+=Math.max(0,s)});
   ['erario','regioni','imu'].forEach(k=>(st[k]||[]).filter(rowFilled).forEach(r=>{if(!r.cod)E.push('riga '+k+' senza codice tributo');if(r.anno&&!/^\d{4}$/.test(r.anno))E.push('anno non valido: '+r.anno);if(!cents(r.deb)&&!cents(r.cred))E.push('riga '+k+' '+r.cod+' senza importo')}));
   (st.inps||[]).filter(rowFilled).forEach(r=>{if(!/^\d{4}$/.test(r.sede||''))E.push('INPS: codice sede non valido');if(!r.caus)E.push('INPS: causale mancante');
+    {const c=clStato(r);if(c&&c.k!=='ok')W.push('INPS '+r.caus+': '+c.t)}
     [r.da,r.a].forEach(p=>{if(p&&!/^(0[1-9]|1[0-2])\/\d{4}$/.test(p))E.push('INPS: periodo «'+p+'» non nel formato mm/aaaa')})});
   (st.regioni||[]).filter(rowFilled).forEach(r=>{if(!/^\d{2}$/.test(r.reg||''))E.push('Regioni: codice regione mancante o non valido')});
   (st.inail||[]).filter(rowFilled).forEach(r=>{
@@ -1596,7 +1704,7 @@ function impCompute(){
   });
   if(out.some(x=>x.on&&x.stato==='inps-late'))warn.push('Contributi INPS versati dopo la scadenza: le sanzioni civili e gli interessi si calcolano con il servizio dell’INPS e non con il ravvedimento erariale.');
   if(out.some(x=>x.on&&x.stato==='late'))warn.push('Alcuni importi sono versati oltre la scadenza senza ravvedimento: attiva “Ravvedimento operoso” oppure calcolalo nella scheda Ravvedimento.');
-  if(out.some(x=>x.on&&x.r.sez==='inps'))warn.push('Sezione INPS: completare codice sede e matricola (per artigiani e commercianti il codice azienda INPS).');
+  if(out.some(x=>x.on&&x.r.sez==='inps'))warn.push('Sezione INPS: completare codice sede e matricola. Per artigiani e commercianti, una volta riportate le righe nel modello, usare «Calcola codeline» nella sezione INPS.');
   /* crediti: compensazione fino a concorrenza dei debiti selezionati */
   let resid=r2(deb);const cred=P.crediti.map((c,i)=>{let use=0;
     if(IMP.csel[i]){use=IMP.covr[i]!==undefined?r2(parseAmt(IMP.covr[i])):r2(Math.min(c.imp,Math.max(0,resid)));}
