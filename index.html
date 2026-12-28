@@ -1842,7 +1842,7 @@ function __giornaleIniettato(rif, opz) {
       righe: (r.righe || []).filter(x => (Number(x.dare) || 0) || (Number(x.avere) || 0)).map(x => ({ conto: x.conto || '', desc: (info(x.conto) || {}).d || x.dconto || '', nota: x.descr || x.desc || '', dare: Math.round((Number(x.dare) || 0) * 100) / 100, avere: Math.round((Number(x.avere) || 0) * 100) / 100 })) }));
     const saldi = new Map();
     for (const r of regs) { if (!r.dataReg || (opz.al && r.dataReg > opz.al) || (opz.senzaChiusura && r.causale === 'CHI')) continue; for (const x of r.righe || []) { const e = saldi.get(x.conto) || { d: 0, a: 0 }; e.d += Number(x.dare) || 0; e.a += Number(x.avere) || 0; saldi.set(x.conto, e); } }
-    const conti = [...saldi].map(([c, e]) => ({ conto: c, desc: (info(c) || {}).d || c, tipo: tipo(c), dare: Math.round(e.d * 100) / 100, avere: Math.round(e.a * 100) / 100 })).sort((x, y) => cmpCodici(x.conto, y.conto));
+    const conti = [...saldi].map(([c, e]) => ({ conto: c, desc: (info(c) || {}).d || c, tipo: tipo(c), vd: (info(c) || {}).vd || '', va: (info(c) || {}).va || (info(c) || {}).vd || '', dare: Math.round(e.d * 100) / 100, avere: Math.round(e.a * 100) / 100 })).sort((x, y) => cmpCodici(x.conto, y.conto));
     const sede = [a.sedeIndirizzo, [a.sedeCap, a.sedeComune].filter(Boolean).join(' ') + (a.sedeProv ? ` (${a.sedeProv})` : '')].map(x => String(x || '').trim()).filter(Boolean).join(' - ');
     return JSON.parse(JSON.stringify({ regime: sempl ? 'semp' : 'ord', anno, azienda: { den: a.denominazione || '', cf: String(a.cf || '').toUpperCase(), piva: soloCifre(a.piva), sede, forma: a.forma || '' }, registrazioni: out, conti }));
   })();

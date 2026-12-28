@@ -39,4 +39,5 @@ nell'esportazione dell'archivio.
 `moduli/business-plan.html` redige il business plan di ogni attività (ricavi, costi, personale, investimenti, fonti, fisco, prospetti,
 indici, scenari, documento in PDF, Word ed Excel). È una pagina unica senza costruzione: si modifica direttamente. I piani stanno nella
 raccolta `bp_piani` dell'archivio condiviso o, in locale, nell'archivio IndexedDB `sandalia-studio`, e sono compresi nell'esportazione
-dell'archivio. Per creare i file scarica le librerie da cdn.jsdelivr.net: serve la connessione.
+dell'archivio. Per le imprese già operative la situazione iniziale si preleva dalla Contabilità Ordinaria con `PORTALE.giornale`, che
+restituisce anche le voci CEE dei conti (`vd`, `va`). Per creare i file scarica le librerie da cdn.jsdelivr.net: serve la connessione.
