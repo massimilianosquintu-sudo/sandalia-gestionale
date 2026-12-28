@@ -16,3 +16,13 @@ Deposito CCIAA, CU e 770, Crediti e perdite: i sorgenti sono in `sorgenti/studio
 I dati dei moduli stanno nelle raccolte `<modulo>_<raccolta>` dell'archivio condiviso oppure, in locale,
 nell'archivio IndexedDB `sandalia-studio` del browser; l'esportazione dell'archivio del Portale li comprende.
 I dati ATECO 2025 (sezioni, divisioni, gruppi, classi con note, indice delle voci) vengono dalla classificazione ISTAT.
+
+## Registrazione automatica da e-Fattura
+
+Nelle tre contabilità, sotto «Importa da e-Fattura», si attiva azienda per azienda la registrazione automatica: ogni 15 minuti, finché
+la contabilità è aperta, le fatture nuove di e-Fattura senza dubbi vanno in prima nota e le altre restano da confermare con il motivo.
+Il sorgente è `sorgenti/auto-fatture.js`; si inserisce nei moduli con
+
+    python3 strumenti/inserisci_auto_fatture.py
+
+Le fatture già registrate o scartate sono annotate nella raccolta `<modulo>_autofatture` dell'archivio e non vengono riproposte.
