@@ -33,3 +33,10 @@ Le fatture già registrate o scartate sono annotate nella raccolta `<modulo>_aut
 conferme, verifiche periodiche, continuità, errori, relazione). È una pagina unica senza costruzione: si modifica direttamente. I fascicoli
 stanno nella raccolta `rev_fascicoli` dell'archivio condiviso o, in locale, nell'archivio IndexedDB `sandalia-studio`, e sono compresi
 nell'esportazione dell'archivio.
+
+## Business plan
+
+`moduli/business-plan.html` redige il business plan di ogni attività (ricavi, costi, personale, investimenti, fonti, fisco, prospetti,
+indici, scenari, documento in PDF, Word ed Excel). È una pagina unica senza costruzione: si modifica direttamente. I piani stanno nella
+raccolta `bp_piani` dell'archivio condiviso o, in locale, nell'archivio IndexedDB `sandalia-studio`, e sono compresi nell'esportazione
+dell'archivio. Per creare i file scarica le librerie da cdn.jsdelivr.net: serve la connessione.
