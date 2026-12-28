@@ -26,3 +26,10 @@ Il sorgente è `sorgenti/auto-fatture.js`; si inserisce nei moduli con
     python3 strumenti/inserisci_auto_fatture.py
 
 Le fatture già registrate o scartate sono annotate nella raccolta `<modulo>_autofatture` dell'archivio e non vengono riproposte.
+
+## Revisione legale
+
+`moduli/revisione.html` è il fascicolo del revisore (incarico, indipendenza, bilancio, materialità, rischi, programma di lavoro, campioni,
+conferme, verifiche periodiche, continuità, errori, relazione). È una pagina unica senza costruzione: si modifica direttamente. I fascicoli
+stanno nella raccolta `rev_fascicoli` dell'archivio condiviso o, in locale, nell'archivio IndexedDB `sandalia-studio`, e sono compresi
+nell'esportazione dell'archivio.
